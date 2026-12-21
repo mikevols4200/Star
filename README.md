@@ -6,8 +6,8 @@ A talking voice assistant for Android with an animated painted face.
 1. Open **Releases** on this repo's page (or go to `/releases/latest`) on your phone.
 2. Download **Star.apk** and open it. If asked, allow installs from your browser.
 3. Open Star and allow the microphone, contacts, SMS, phone and calendar permissions. If Android blocks SMS, go to Settings, Apps, Star, tap the three dots, and choose Allow restricted settings.
-4. Long-press the mic button and paste a free Google Gemini key (from aistudio.google.com/apikey). A paid Claude key also works.
-5. Tap the mic and talk.
+4. Tap the gear and paste a free Google Gemini key (from aistudio.google.com/apikey). A paid Claude key also works.
+5. Say "Hey Star" and talk. She listens while she's open on screen; tap her face if it's too noisy. When the screen turns off she stops listening, so she doesn't drain the battery.
 
 Every change pushed to `main` builds a new Star.apk automatically. Installing it updates the app in place.
 
@@ -23,4 +23,4 @@ Every change pushed to `main` builds a new Star.apk automatically. Installing it
 - **Learns you:** remembers lasting things you tell her. You can see and remove what she knows in settings.
 - **Updates:** settings has a "Check for updates" button that downloads and installs the newest build.
 
-Long-press the mic for settings.
+Tap the gear in the top corner for settings.

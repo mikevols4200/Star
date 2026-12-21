@@ -181,24 +181,33 @@ class Brain(private val store: Store, private val tools: Tools) {
             .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
         val order = (listOfNotNull(store.geminiModel) + geminiModels).distinct()
         for (model in order) {
-            val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
-            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 60000; c.doOutput = true
-            c.setRequestProperty("content-type", "application/json")
-            c.setRequestProperty("x-goog-api-key", store.geminiKey)
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = c.responseCode
-            if (code in 200..299) {
-                store.geminiModel = model
-                return JSONObject(c.inputStream.bufferedReader().readText())
+            try {
+                val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.connectTimeout = 10000; c.readTimeout = 35000; c.doOutput = true
+                c.setRequestProperty("content-type", "application/json")
+                c.setRequestProperty("x-goog-api-key", store.geminiKey)
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = c.responseCode
+                if (code in 200..299) {
+                    store.geminiModel = model
+                    return JSONObject(c.inputStream.bufferedReader().readText())
+                }
+                val err = try { c.errorStream?.bufferedReader()?.readText().orEmpty() } catch (e: Exception) { "" }
+                lastError = when (code) {
+                    400 -> if ("API_KEY" in err || "API key" in err) "The Google key isn't right. Check it in settings." else "Google didn't understand the request."
+                    401, 403 -> "The Google key isn't right. Check it in settings."
+                    429 -> "I've hit Google's free limit for now. Try again in a minute."
+                    else -> "Google had a problem, code $code."
+                }
+                // A missing model, a busy one, or one not on the free plan: try the next one.
+                if (code == 401 || (code == 400 && "API" in err && "key" in err.lowercase())) return null
+            } catch (e: java.net.SocketTimeoutException) {
+                lastError = "Google took too long to answer."
+            } catch (e: java.io.IOException) {
+                lastError = "I can't reach the internet right now."
+                return null
             }
-            val err = try { c.errorStream?.bufferedReader()?.readText().orEmpty() } catch (e: Exception) { "" }
-            lastError = when (code) {
-                400 -> if ("API_KEY" in err || "API key" in err) "The Gemini key isn't right. Check it in settings." else "Gemini didn't understand the request."
-                401, 403 -> "The Gemini key isn't right. Check it in settings."
-                429 -> "I've hit Google's free limit for now. Try again in a minute."
-                else -> "Gemini had a problem (code $code)."
-            }
-            if (code != 404) return null      // only a missing model is worth trying the next one
+            if (store.geminiModel == model) store.geminiModel = null
         }
         return null
     }

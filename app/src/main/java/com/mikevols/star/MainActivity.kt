@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private var listening = false
     private var speaking = false
     private var busy = false
+    private var settingsOpen = false
 
     private val build by lazy {
         @Suppress("DEPRECATION")
@@ -44,7 +45,6 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = 0xFF050507.toInt()
         window.navigationBarColor = 0xFF050507.toInt()
 
@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        muteBeeps(false)
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
@@ -95,6 +96,10 @@ class MainActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface fun onMic() = main.post { micPressed() }
+        @JavascriptInterface fun settingsShown(open: Boolean) = main.post {
+            settingsOpen = open
+            if (open) { try { recognizer?.cancel() } catch (e: Exception) {}; listening = false; muteBeeps(false) } else listenSoon(300)
+        }
 
         @JavascriptInterface fun getSettings(): String {
             val accounts = JSONArray()
@@ -156,19 +161,64 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- mic button ----------
-    private fun micPressed() {
-        when {
-            speaking -> { tts?.stop(); speaking = false; setMode("idle") }
-            listening -> recognizer?.stopListening()
-            busy -> {}
-            else -> startListening()
+    // ---------- hands-free listening: "Hey Star" ----------
+    // While Star is open she listens all the time. In "waiting" she only reacts to her name.
+    // Once woken, or right after she answers, she takes what's said next without the name.
+    private var awake = false          // next thing heard is for her, no "Hey Star" needed
+    private var resumed = false
+    private var lastHeard = 0L
+    private val wake = Regex("""(^|\b(hey|hi|hello|okay|ok|yo|a|hay)\s+)(star|starr|stars|starz)\b[,.!?]?\s*""", RegexOption.IGNORE_CASE)
+    private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
+    private var muted = false
+
+    /** The phone beeps every time listening restarts. Hush those beeps while Star listens in the background. */
+    private fun muteBeeps(on: Boolean) {
+        if (on == muted) return
+        muted = on
+        val dir = if (on) android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE
+        for (s in intArrayOf(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.STREAM_NOTIFICATION)) {
+            try { audio.adjustStreamVolume(s, dir, 0) } catch (e: Exception) {}
         }
     }
 
-    private fun startListening() {
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        main.postDelayed({ listenSoon(0) }, 600)
+    }
+
+    override fun onPause() {
+        resumed = false
+        main.removeCallbacksAndMessages(null)
+        try { recognizer?.cancel() } catch (e: Exception) {}
+        listening = false
+        muteBeeps(false)
+        super.onPause()
+    }
+
+    /** Tapping the face wakes her up, in case it's too loud to say her name. */
+    private fun micPressed() {
+        when {
+            speaking -> { tts?.stop(); speaking = false; awake = false; listenSoon(200) }
+            busy -> {}
+            else -> { awake = true; restart() }
+        }
+    }
+
+    private fun restart() {
+        try { recognizer?.cancel() } catch (e: Exception) {}
+        listening = false
+        listenSoon(100)
+    }
+
+    private fun listenSoon(delay: Long) {
+        main.postDelayed({ listenNow() }, delay)
+    }
+
+    private fun listenNow() {
+        if (!resumed || listening || speaking || busy || settingsOpen) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
+            caption("Star needs the microphone to hear you. Allow it in Settings, Apps, Star, Permissions."); return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             caption("Speech recognition isn't available on this phone. Make sure the Google app is installed."); return
@@ -180,11 +230,13 @@ class MainActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
         }
+        muteBeeps(true)
         listening = true
-        setMode("listening")
-        caption("Listening…", true)
-        recognizer?.startListening(intent)
+        if (awake) { setMode("listening"); caption("I'm listening…", true) }
+        else setMode("idle")
+        try { recognizer?.startListening(intent) } catch (e: Exception) { listening = false; listenSoon(1000) }
     }
 
     private val listener = object : RecognitionListener {
@@ -195,18 +247,45 @@ class MainActivity : Activity() {
         override fun onEndOfSpeech() {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
         override fun onPartialResults(partialResults: Bundle?) {
-            partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { caption(it, true) }
+            val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            if (heard.isBlank()) return
+            if (awake) caption(heard, true)
+            else if (wake.containsMatchIn(heard)) { setMode("listening"); caption(heard, true) }
         }
         override fun onError(error: Int) {
             listening = false
-            setMode("idle")
-            caption(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-                "I didn't catch that. Tap and try again." else "Mic trouble (code $error). Tap to try again.")
+            val quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            if (quiet && awake && System.currentTimeMillis() - lastHeard > 9000) {
+                // Nothing said for a while after waking: go back to waiting for her name.
+                awake = false
+                caption("Say \"Hey Star\" when you need me.")
+            }
+            if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
+                try { recognizer?.destroy() } catch (e: Exception) {}
+                recognizer = null
+                listenSoon(800)
+            } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                caption("Star needs the microphone. Allow it in Settings, Apps, Star, Permissions.")
+            } else listenSoon(if (quiet) 150 else 1200)
         }
         override fun onResults(results: Bundle?) {
             listening = false
-            val said = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            if (said.isBlank()) { setMode("idle"); caption("I didn't catch that. Tap and try again."); return }
+            val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+            if (heard.isBlank()) { listenSoon(150); return }
+            if (!awake) {
+                val m = wake.find(heard)
+                if (m == null) { listenSoon(150); return }      // not for her
+                val rest = heard.substring(m.range.last + 1).trim()
+                lastHeard = System.currentTimeMillis()
+                if (rest.length < 2) {                          // just "Hey Star"
+                    awake = true
+                    speak(listOf("Hey Bone.", "Yeah, Bone?", "I'm here.", "What's up, Bone?").random())
+                    return
+                }
+                caption(rest, true); ask(rest); return
+            }
+            lastHeard = System.currentTimeMillis()
+            val said = wake.replace(heard, "").trim().ifBlank { heard }
             caption(said, true)
             ask(said)
         }
@@ -214,8 +293,9 @@ class MainActivity : Activity() {
 
     // ---------- the brain ----------
     private fun ask(said: String) {
-        if (!brain.hasBrain()) { setMode("idle"); caption("I need my free Gemini key first. Long-press the button to open settings."); return }
+        if (!brain.hasBrain()) { speak("I need my free Google key first. Tap the gear at the top to open settings."); return }
         busy = true
+        awake = true
         setMode("thinking")
         thread {
             var problem = ""
@@ -223,7 +303,6 @@ class MainActivity : Activity() {
             main.post {
                 busy = false
                 if (reply == null) {
-                    setMode("idle")
                     val why = if (problem.isNotBlank() && problem != "no answer") problem else "Check the internet and the key in settings, then try again."
                     speak("I couldn't reach my brain just now. $why")
                 } else speak(reply)
@@ -238,16 +317,20 @@ class MainActivity : Activity() {
         if (voice != null) t.voice = voice else t.language = Locale.getDefault()
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { speaking = true; setMode("talking") }
-            override fun onDone(id: String?) { speaking = false; setMode("idle") }
+            override fun onDone(id: String?) { main.post { speaking = false; lastHeard = System.currentTimeMillis(); setMode("idle"); listenSoon(250) } }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) { speaking = false; setMode("idle") }
+            override fun onError(id: String?) { main.post { speaking = false; setMode("idle"); listenSoon(250) } }
             override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) { js("window.wordPulse && wordPulse()") }
         })
     }
 
     private fun speak(text: String) {
         caption(text)
-        if (!ttsReady) { setMode("idle"); return }
+        try { recognizer?.cancel() } catch (e: Exception) {}
+        listening = false
+        muteBeeps(false)
+        if (!ttsReady) { setMode("idle"); listenSoon(300); return }
+        speaking = true
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "star-${System.currentTimeMillis()}")
     }
 
