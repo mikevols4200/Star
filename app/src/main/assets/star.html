@@ -15,7 +15,7 @@
   .head { position:relative; width:min(78vw, 340px); aspect-ratio: 643/730; min-height:200px; }
   .head canvas, .bloom { position:absolute; inset:0; width:100%; height:100%; }
   .bloom { object-fit:contain; filter: blur(18px) saturate(1.8) brightness(1.3); opacity:.4; }
-  .caption { min-height:84px; max-height:30vh; overflow:auto; text-align:center; font-size:18px; line-height:1.45; padding:0 6px; text-shadow:0 1px 4px #000; }
+  .caption { display:none; min-height:84px; max-height:30vh; overflow:auto; text-align:center; font-size:18px; line-height:1.45; padding:0 6px; text-shadow:0 1px 4px #000; }
   .caption.you { opacity:.7; font-style:italic; }
   .mic { margin-top:18px; width:84px; height:84px; border-radius:50%; border:0; display:grid; place-items:center; color:#fff;
          background: radial-gradient(circle at 30% 30%, #3a2a5e, #15121f); box-shadow:0 0 0 2px rgba(255,255,255,.25), 0 0 30px rgba(140,110,255,.35); }
@@ -93,7 +93,7 @@
 {
 const FACE = document.getElementById('bloom').src;
 const PAINT = ['#ff3d7f','#ff9f1c','#ffe14d','#2ee6a6','#2d9cff','#7b5cff','#ffffff'];
-const labels = { idle:'Say "Hey Star"', listening:'Listening…', thinking:'Thinking…', talking:'Speaking' };
+const labels = { idle:'Say "Hey Star"', listening:'Listening…', thinking:'', talking:'' };
 let mode = 'idle', open = 0, target = 0, t = 0, boost = 0, wide = 0, wideTarget = 0, wideT = 0, brow = 0, browTarget = 0, browT = 0;
 const $ = id => document.getElementById(id);
 

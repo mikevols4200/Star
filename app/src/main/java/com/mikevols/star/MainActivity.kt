@@ -310,7 +310,6 @@ class MainActivity : Activity() {
         awake = true
         setMode("thinking")
         val started = System.currentTimeMillis()
-        main.postDelayed({ if (busy && System.currentTimeMillis() - started >= 6000) caption("Still thinking…") }, 6000)
         thread {
             var problem = ""
             val reply = try { brain.ask(said) } catch (e: Exception) { problem = e.message.orEmpty(); null }
@@ -330,10 +329,10 @@ class MainActivity : Activity() {
         val voice = t.voices?.firstOrNull { it.name == store.voice }
         if (voice != null) t.voice = voice else t.language = Locale.getDefault()
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) { speaking = true; setMode("talking") }
-            override fun onDone(id: String?) { main.post { speaking = false; lastHeard = System.currentTimeMillis(); setMode("idle"); listenSoon(250) } }
+            override fun onStart(id: String?) { main.post { speaking = true; setMode("talking") } }
+            override fun onDone(id: String?) { main.post { playNext() } }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) { main.post { speaking = false; setMode("idle"); listenSoon(250) } }
+            override fun onError(id: String?) { main.post { playNext() } }
             override fun onRangeStart(id: String?, start: Int, end: Int, frame: Int) { js("window.wordPulse && wordPulse()") }
         })
     }
@@ -342,28 +341,65 @@ class MainActivity : Activity() {
     private var player: android.media.MediaPlayer? = null
     var voiceProblem = ""
 
+    // Star speaks in pieces: the first sentence starts playing while the rest is still being made,
+    // so she starts talking sooner.
+    private val playQueue = ArrayDeque<Any>()   // File = natural voice clip, String = phone-voice text
+    private var synthDone = true
+    private var playingNow = false
+    private var speakToken = 0
+
+    private fun chunks(text: String): List<String> {
+        val sentences = Regex("(?<=[.!?])\\s+").split(text.trim()).filter { it.isNotBlank() }
+        val out = mutableListOf<String>(); var cur = ""
+        for (s in sentences) {
+            // keep the first piece short so it comes back fast
+            val limit = if (out.isEmpty()) 90 else 220
+            if (cur.isNotEmpty() && cur.length + s.length > limit) { out += cur; cur = s } else cur = if (cur.isEmpty()) s else "$cur $s"
+        }
+        if (cur.isNotEmpty()) out += cur
+        return out.ifEmpty { listOf(text) }
+    }
+
     private fun speak(text: String, voiceOverride: String? = null) {
         caption(text)
         try { recognizer?.cancel() } catch (e: Exception) {}
         listening = false
         muteBeeps(false)
         speaking = true
+        val token = ++speakToken
+        playQueue.clear(); playingNow = false
+        try { player?.release() } catch (e: Exception) {}; player = null
+        tts?.stop()
         val natural = (voiceOverride != null || store.voiceMode == "natural") && store.geminiKey.isNotBlank()
-        if (natural) {
-            setMode("thinking")
-            thread {
-                val file = speaker.synth(text, voiceOverride ?: store.naturalVoice)
-                main.post {
-                    if (file != null) { voiceProblem = ""; playFile(file) }
-                    else { voiceProblem = speaker.lastError; phoneSpeak(text) }
-                }
+        if (!natural) { synthDone = true; playQueue.add(text); playNext(); return }
+        synthDone = false
+        val parts = chunks(text)
+        thread {
+            var failed = false
+            parts.forEachIndexed { n, part ->
+                if (token != speakToken) return@thread
+                val f = if (failed) null else speaker.synth(part, voiceOverride ?: store.naturalVoice, "say$n")
+                if (f == null && !failed) { failed = true; voiceProblem = speaker.lastError } else if (f != null) voiceProblem = ""
+                main.post { if (token == speakToken) { playQueue.add(f ?: part); if (!playingNow) playNext() } }
             }
-        } else phoneSpeak(text)
+            main.post { if (token == speakToken) { synthDone = true; if (!playingNow && playQueue.isEmpty()) finishTalking() } }
+        }
+    }
+
+    /** Plays the next piece, or finishes if everything has been said. */
+    private fun playNext() {
+        val next = playQueue.removeFirstOrNull()
+        if (next == null) { playingNow = false; if (synthDone) finishTalking(); return }
+        playingNow = true
+        setMode("talking")
+        when (next) {
+            is java.io.File -> playFile(next)
+            is String -> phoneSpeak(next)
+        }
     }
 
     private fun phoneSpeak(text: String) {
-        if (!ttsReady) { speaking = false; setMode("idle"); listenSoon(300); return }
-        speaking = true
+        if (!ttsReady) { playNext(); return }
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "star-${System.currentTimeMillis()}")
     }
 
@@ -373,20 +409,28 @@ class MainActivity : Activity() {
         player = p
         try {
             p.setDataSource(f.absolutePath)
-            p.setOnCompletionListener { stopTalking() }
-            p.setOnErrorListener { _, _, _ -> stopTalking(); true }
+            p.setOnCompletionListener { playNext() }
+            p.setOnErrorListener { _, _, _ -> playNext(); true }
             p.prepare()
-            setMode("talking")
             p.start()
             // Lip movement: nudge the mouth a few times a second while she talks.
             val pulse = object : Runnable { override fun run() { if (player === p && p.isPlaying) { js("window.wordPulse && wordPulse()"); main.postDelayed(this, 220L + (Math.random() * 160).toLong()) } } }
             main.post(pulse)
-        } catch (e: Exception) { stopTalking() }
+        } catch (e: Exception) { playNext() }
     }
 
+    /** Stop her mid-sentence (tap her face). */
     private fun stopTalking() {
+        speakToken++
+        playQueue.clear(); synthDone = true
         try { player?.release() } catch (e: Exception) {}
+        tts?.stop()
+        finishTalking()
+    }
+
+    private fun finishTalking() {
         player = null
+        playingNow = false
         speaking = false
         lastHeard = System.currentTimeMillis()
         setMode("idle")

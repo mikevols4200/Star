@@ -34,12 +34,12 @@ class Speaker(private val ctx: Context, private val store: Store) {
     private var workingModel: String? = null
     private var useInteractions = true
 
-    fun synth(text: String, voice: String = store.naturalVoice): File? {
+    fun synth(text: String, voice: String = store.naturalVoice, name: String = "say"): File? {
         if (store.geminiKey.isBlank()) { lastError = "No Google key saved."; return null }
         val models = (listOfNotNull(workingModel) + TTS_MODELS).distinct()
         for (model in models) {
             val audio = (if (useInteractions) tryInteractions(model, text, voice) else null) ?: tryGenerate(model, text, voice)
-            if (audio != null) { workingModel = model; return toWavFile(audio) }
+            if (audio != null) { workingModel = model; return toWavFile(audio, name) }
             if (lastError.startsWith("limit") || lastError.startsWith("key")) return null
         }
         return null
@@ -111,7 +111,7 @@ class Speaker(private val ctx: Context, private val store: Store) {
     }
 
     /** Raw 24 kHz 16-bit mono PCM gets a WAV header so the phone can play it. */
-    private fun toWavFile(bytes: ByteArray): File {
+    private fun toWavFile(bytes: ByteArray, name: String): File {
         val wav = if (bytes.size > 12 && String(bytes, 0, 4) == "RIFF") bytes else {
             val rate = 24000; val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
             h.put("RIFF".toByteArray()); h.putInt(36 + bytes.size); h.put("WAVE".toByteArray())
@@ -119,6 +119,6 @@ class Speaker(private val ctx: Context, private val store: Store) {
             h.put("data".toByteArray()); h.putInt(bytes.size)
             h.array() + bytes
         }
-        val f = File(ctx.cacheDir, "say.wav"); f.writeBytes(wav); return f
+        val f = File(ctx.cacheDir, "$name.wav"); f.writeBytes(wav); return f
     }
 }
