@@ -48,7 +48,7 @@
   <div class="stage"><div class="head" id="head"><img class="bloom" id="bloom" src="face.webp" alt=""><canvas id="tf"></canvas></div></div>
   <div class="caption" id="caption">Tap the button and talk to me, Capitan.</div>
   <button class="mic" id="mic" aria-label="Talk to Star"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg></button>
-  <div class="hint">Long-press the button for settings and email</div>
+  <div class="hint">Long-press the button for settings</div>
 </main>
 <div class="panel" id="notePanel">
   <h2 id="noteTitle">Note</h2>
@@ -62,26 +62,12 @@
   <p>Get a free key: on this phone go to <b>aistudio.google.com/apikey</b>, sign in with Google, tap <b>Create API key</b>, copy it, and paste it here.</p>
   <input id="gkey" type="password" placeholder="Paste Google key (starts with AIza)" autocomplete="off">
   <button class="btn main" onclick="saveGemini()">Save free key</button>
-  <p style="margin-top:10px">Bank, credit card and security-code emails and texts are never read by the brain. Star just tells you one arrived.</p>
+  <p style="margin-top:10px">Bank, credit card and security-code texts are never read by the brain. Star just tells you one arrived.</p>
 
   <h3>Optional: Claude key (paid, more private)</h3>
   <p id="keyState"></p>
   <input id="key" type="password" placeholder="Paste key (starts with sk-ant)" autocomplete="off">
   <button class="btn" onclick="saveKey()">Save Claude key</button>
-
-  <h3>Email accounts</h3>
-  <div id="accounts"></div>
-  <p>Add each email once and Star keeps them all connected. You need an <b>app password</b>, not your normal password. For Gmail: myaccount.google.com/apppasswords (2-step sign-in must be on).</p>
-  <select id="provider" onchange="document.getElementById('custom').style.display = this.value === 'other' ? 'block' : 'none'">
-    <option value="gmail">Gmail</option><option value="yahoo">Yahoo</option><option value="icloud">iCloud</option>
-    <option value="aol">AOL</option><option value="outlook">Outlook / Hotmail</option><option value="other">Other (enter servers)</option>
-  </select>
-  <input id="label" placeholder="Nickname, e.g. work or personal">
-  <input id="email" type="email" placeholder="Email address" autocomplete="off">
-  <input id="pass" type="password" placeholder="App password" autocomplete="off">
-  <div id="custom" style="display:none"><input id="imapHost" placeholder="IMAP server (port 993)"><input id="smtpHost" placeholder="SMTP server (port 465)"></div>
-  <label><input type="checkbox" id="isDefault"> Use this one unless I say otherwise</label>
-  <button class="btn main" onclick="addAccount()">Add email account</button>
 
   <h3>Voice</h3>
   <button class="btn" onclick="Android.chooseVoice()">Choose Star's voice</button>
@@ -126,7 +112,7 @@ function render(){
   const s = JSON.parse(Android.getSettings());
   $('gemState').textContent = s.hasGemini ? 'Free key saved. Star is using Google Gemini.' : 'No free key yet. Star needs this to think and talk back.';
   $('keyState').textContent = s.hasKey ? (s.hasGemini ? 'Claude key saved, but the free key is being used. Clear the free key to use Claude.' : 'Claude key saved. Star is using Claude.') : 'Not needed. Only if you want the paid, more private brain.';
-  $('accounts').innerHTML = s.accounts.length ? s.accounts.map(a => `<div class="row"><div>${esc(a.label)}${a.isDefault ? ' ★' : ''}<small>${esc(a.email)}</small></div><div>${a.isDefault ? '' : `<button data-def="${esc(a.email)}">Default</button> `}<button data-del="${esc(a.email)}">Remove</button></div></div>`).join('') : '<p>No email accounts yet.</p>';
+  if ($('accounts')) $('accounts').innerHTML = s.accounts.length ? s.accounts.map(a => `<div class="row"><div>${esc(a.label)}${a.isDefault ? ' ★' : ''}<small>${esc(a.email)}</small></div><div>${a.isDefault ? '' : `<button data-def="${esc(a.email)}">Default</button> `}<button data-del="${esc(a.email)}">Remove</button></div></div>`).join('') : '<p>No email accounts yet.</p>';
   $('memory').innerHTML = s.memory.map((m, i) => `<div class="row"><div>${esc(m)}</div><button data-forget="${i}">Forget</button></div>`).join('');
   $('build').textContent = 'Build ' + s.build;
 }

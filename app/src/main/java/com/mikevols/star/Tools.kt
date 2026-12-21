@@ -44,8 +44,14 @@ class Tools(
     private val onShowNote: (title: String, text: String) -> Unit
 ) {
 
-    /** The tool list sent to Claude. */
-    val definitions: JSONArray = JSONArray().apply {
+    private val hidden = setOf("check_email", "read_email", "send_email")   // email turned off at Capitan's request
+
+    /** The tool list sent to the brain. */
+    val definitions: JSONArray get() = JSONArray().also { out ->
+        for (i in 0 until all.length()) all.getJSONObject(i).let { if (it.getString("name") !in hidden) out.put(it) }
+    }
+
+    private val all: JSONArray = JSONArray().apply {
         put(tool("check_email", "List recent emails. Checks every connected account unless one is named.",
             props("account" to str("Which account, by its name (e.g. 'work') or address. Leave out to check all accounts."),
                   "unread_only" to bool("Only unread emails. Default true."),
