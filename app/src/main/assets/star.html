@@ -187,8 +187,9 @@ addEventListener('resize', resize); resize();
 if (window.ResizeObserver) new ResizeObserver(() => resize()).observe(document.body);
 let seedCx = cx;
 [200, 600, 1500, 3000].forEach(ms => setTimeout(() => { resize(); if (Math.abs(cx - seedCx) > 40) { seedCx = cx; for (let i = 0; i < dots.length; i++) dots[i] = make(); } }, ms));
-const make = () => { const a = rand(0, 6.283), r = rand(40, Math.max(W,H)*.6); return { x: cx + Math.cos(a)*r, y: cy + Math.sin(a)*r*1.1, vx:0, vy:0, sz: rand(.5,1.9), col: PAINT[(Math.random()*PAINT.length)|0] }; };
-const dots = Array.from({length:130}, make);
+// stars spread over the whole screen, top to bottom, and swirl in a tall oval so the bottom isn't empty
+const make = () => ({ x: rand(-5, W+5), y: rand(-5, H+5), vx:0, vy:0, sz: rand(.5,2.1), col: PAINT[(Math.random()*PAINT.length)|0] });
+const dots = Array.from({length:240}, make);
 let edge = [], trail = [];
 (function(){ const im = new Image(); im.onload = () => {
   const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im,0,0);
@@ -210,11 +211,12 @@ function frame(now){
   ctx.clearRect(0,0,W,H);
   const energy = talking ? .6 + open*2.2 : mode === 'listening' ? .5 : .25;
   for (let i = 0; i < dots.length; i++) {
-    let d = dots[i]; const dx = d.x - cx, dy = d.y - cy, dist = Math.hypot(dx,dy) || 1, ux = dx/dist, uy = dy/dist;
-    const k = .004*energy; d.vx += -uy*k*6; d.vy += ux*k*6;
-    if (mode === 'listening') { d.vx -= ux*.03; d.vy -= uy*.03; }
+    let d = dots[i]; const S = Math.max(1, H/Math.max(W,1)), sx = W/2, sy = H*.48;
+    const dx = d.x - sx, dy = (d.y - sy)/S, dist = Math.hypot(dx,dy) || 1, ux = dx/dist, uy = dy/dist;
+    const k = .004*energy; d.vx += -uy*k*6; d.vy += ux*k*6*S;
+    if (mode === 'listening') { const q = Math.hypot(d.x-cx, d.y-cy) || 1; d.vx -= (d.x-cx)/q*.03; d.vy -= (d.y-cy)/q*.03; }
     d.vx *= .96; d.vy *= .96; d.x += d.vx; d.y += d.vy;
-    if (d.x < -10 || d.x > W+10 || d.y < -10 || d.y > H+10 || (mode === 'listening' && dist < 60)) { dots[i] = d = make(); }
+    if (d.x < -10 || d.x > W+10 || d.y < -10 || d.y > H+10 || (mode === 'listening' && Math.hypot(d.x-cx, d.y-cy) < 60)) { dots[i] = d = make(); }
     ctx.globalAlpha = .75; ctx.fillStyle = d.col; ctx.beginPath(); ctx.arc(d.x, d.y, d.sz*(1 + (talking ? open*.6 : 0)), 0, 6.283); ctx.fill();
   }
   if (edge.length) {
