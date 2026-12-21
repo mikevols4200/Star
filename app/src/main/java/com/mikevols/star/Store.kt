@@ -45,7 +45,7 @@ data class MailAccount(
 
 /** What Star starts out knowing, from the chats where she was designed. */
 val SEED = listOf(
-    "His name is Mike. He goes by Bone, and his Xbox handle is Bon Capitan, so call him Capitan.",
+    "His name is Mike and he goes by Bone, so call him Bone. (His Xbox handle is Bon Capitan.)",
     "He lives in the US Central time zone.",
     "His phone is a Samsung Galaxy Note 20 and his computer is a Chromebook.",
     "He works jobs (trade work) and keeps a materials list for each job.",
@@ -110,7 +110,10 @@ class Store(private val ctx: Context) {
     var memory: List<String>
         get() {
             val raw = prefs.getString("memory", null) ?: return SEED
-            val arr = JSONArray(raw); return (0 until arr.length()).map { arr.getString(it) }
+            val arr = JSONArray(raw)
+            return (0 until arr.length()).map { arr.getString(it) }.map {
+                if ("call him Capitan" in it) "His name is Mike and he goes by Bone, so call him Bone. (His Xbox handle is Bon Capitan.)" else it
+            }
         }
         set(list) = prefs.edit().putString("memory", JSONArray(list).toString()).apply()
 

@@ -44,7 +44,7 @@ class Tools(
     private val onShowNote: (title: String, text: String) -> Unit
 ) {
 
-    private val hidden = setOf("check_email", "read_email", "send_email")   // email turned off at Capitan's request
+    private val hidden = setOf("check_email", "read_email", "send_email")   // email turned off at Bone's request
 
     /** The tool list sent to the brain. */
     val definitions: JSONArray get() = JSONArray().also { out ->
@@ -58,7 +58,7 @@ class Tools(
                   "count" to int("How many per account, default 5, max 15."))))
         put(tool("read_email", "Read the full text of one email from check_email.",
             props("id" to str("The id given by check_email.")), "id"))
-        put(tool("send_email", "Send an email. Only call after Capitan has heard what will be sent and said yes.",
+        put(tool("send_email", "Send an email. Only call after Bone has heard what will be sent and said yes.",
             props("to" to str("A contact name or an email address."),
                   "subject" to str("Subject line."),
                   "body" to str("The email text."),
@@ -66,7 +66,7 @@ class Tools(
         put(tool("read_texts", "Read recent text messages from the phone's inbox.",
             props("from" to str("Only texts from this contact name or number. Leave out for all."),
                   "count" to int("How many, default 5, max 20."))))
-        put(tool("send_text", "Send a text message. Only call after Capitan has heard what will be sent and said yes.",
+        put(tool("send_text", "Send a text message. Only call after Bone has heard what will be sent and said yes.",
             props("to" to str("A contact name or a phone number."),
                   "message" to str("The text to send.")), "to", "message"))
         put(tool("find_contact", "Look up a contact's phone numbers and email addresses.",
@@ -77,7 +77,7 @@ class Tools(
             props("title" to str("Note name."), "text" to str("Line(s) to add.")), "title", "text"))
         put(tool("remove_from_note", "Remove a line from a note, e.g. a material that's no longer needed.",
             props("title" to str("Note name."), "line" to str("The line, or words from it, to remove.")), "title", "line"))
-        put(tool("show_note", "Open a note on the screen so Capitan can look at it, and return its text.",
+        put(tool("show_note", "Open a note on the screen so Bone can look at it, and return its text.",
             props("title" to str("Note name.")), "title"))
         put(tool("list_notes", "List the names of all saved notes.", props()))
         put(tool("make_call", "Phone someone. Say who you're calling first; no need to ask permission unless the name is unclear.",
@@ -88,10 +88,10 @@ class Tools(
                   "days" to str("Optional repeat days, e.g. 'mon,tue,wed,thu,fri'. Leave out for a one-time alarm.")), "hour", "minute"))
         put(tool("set_timer", "Start a countdown timer.",
             props("minutes" to int("Length in minutes."), "label" to str("Optional label.")), "minutes"))
-        put(tool("list_events", "List what's on Capitan's calendar.",
+        put(tool("list_events", "List what's on Bone's calendar.",
             props("from_date" to str("Start date YYYY-MM-DD. Leave out for today."),
                   "days" to int("How many days to cover, default 7."))))
-        put(tool("add_event", "Put something on Capitan's calendar. The phone will remind him before it starts.",
+        put(tool("add_event", "Put something on Bone's calendar. The phone will remind him before it starts.",
             props("title" to str("What it is."),
                   "start" to str("Local start time, YYYY-MM-DDTHH:MM. For an all-day item use just YYYY-MM-DD."),
                   "minutes" to int("How long, default 60."),
@@ -99,13 +99,13 @@ class Tools(
                   "remind_minutes_before" to int("Minutes before to remind him, default 30.")), "title", "start"))
         put(tool("delete_event", "Remove an event from the calendar. Only after he confirms.",
             props("title" to str("Words from the event's title."), "date" to str("The event's date, YYYY-MM-DD.")), "title", "date"))
-        put(tool("remind_me", "Remind Capitan about something at a set time (a phone notification with sound).",
+        put(tool("remind_me", "Remind Bone about something at a set time (a phone notification with sound).",
             props("when" to str("Local time, YYYY-MM-DDTHH:MM."), "what" to str("What to remind him about.")), "when", "what"))
-        put(tool("remember", "Save a lasting fact about Capitan (likes, people in his life, how he works, his preferences) so you know it in future chats. Use it on your own whenever he tells you something worth keeping.",
+        put(tool("remember", "Save a lasting fact about Bone (likes, people in his life, how he works, his preferences) so you know it in future chats. Use it on your own whenever he tells you something worth keeping.",
             props("fact" to str("The fact, as one short sentence.")), "fact"))
-        put(tool("forget", "Forget something you remembered about Capitan, when he asks or it's no longer true.",
+        put(tool("forget", "Forget something you remembered about Bone, when he asks or it's no longer true.",
             props("fact" to str("Words from the fact to forget.")), "fact"))
-        put(tool("delete_note", "Delete a note. Only after Capitan has confirmed.",
+        put(tool("delete_note", "Delete a note. Only after Bone has confirmed.",
             props("title" to str("Note name.")), "title"))
     }
 
@@ -186,7 +186,7 @@ class Tools(
     private fun checkEmail(account: String, unreadOnly: Boolean, count: Int): String {
         val accounts = if (account.isBlank()) store.accounts else listOfNotNull(store.findAccount(account))
         if (accounts.isEmpty()) return if (store.accounts.isEmpty())
-            "No email accounts are connected yet. Capitan can add them in Star's settings (long-press the mic)."
+            "No email accounts are connected yet. Bone can add them in Star's settings (long-press the mic)."
             else "No account matches '$account'. Connected: ${store.accounts.joinToString { it.label }}."
         val out = StringBuilder()
         val fmt = SimpleDateFormat("EEE MMM d, h:mm a", Locale.US)

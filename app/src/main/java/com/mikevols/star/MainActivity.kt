@@ -58,6 +58,10 @@ class MainActivity : Activity() {
         web.setBackgroundColor(0xFF050507.toInt())
         web.settings.javaScriptEnabled = true
         web.settings.allowFileAccess = true
+        web.settings.domStorageEnabled = true
+        @Suppress("DEPRECATION")
+        web.settings.allowFileAccessFromFileURLs = true
+        web.settings.mediaPlaybackRequiresUserGesture = false
         web.addJavascriptInterface(Bridge(), "Android")
         web.loadUrl("file:///android_asset/star.html")
         setContentView(web)
@@ -248,19 +252,40 @@ class MainActivity : Activity() {
     }
 
     private fun chooseVoice() {
+        // Start a fresh voice engine, so a change made in the phone's Text-to-speech settings shows up.
+        tts?.shutdown(); ttsReady = false
+        tts = TextToSpeech(this) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (!ttsReady) { caption("The phone's voice engine didn't start. Check Settings, General management, Text-to-speech."); return@TextToSpeech }
+            setupVoice()
+            main.post { showVoices() }
+        }
+    }
+
+    private fun showVoices() {
         val t = tts ?: return
-        val voices: List<Voice> = t.voices.orEmpty()
-            .filter { it.locale.language == "en" && !it.isNetworkConnectionRequired }
-            .sortedWith(compareBy({ it.locale.country != "IE" }, { it.locale.country != "GB" }, { it.name }))
-        if (voices.isEmpty()) { caption("No voices found. Install voices under Settings, Text-to-speech."); return }
-        val names = voices.map { v -> "${v.locale.displayCountry} — ${v.name}" }.toTypedArray()
+        val all = t.voices.orEmpty().toList()
+        val english = all.filter { it.locale.language == "en" }
+        val voices: List<Voice> = (english.ifEmpty { all })
+            .sortedWith(compareBy({ it.locale.country != "IE" }, { it.locale.country != "GB" }, { it.isNetworkConnectionRequired }, { it.name }))
+        if (voices.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("No voices yet")
+                .setMessage("Your phone's voice engine hasn't given Star any voices. Open the phone's Text-to-speech settings, pick Speech Services by Google, and install voice data if it asks.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch (e: Exception) { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                }
+                .setNegativeButton("Close", null).show()
+            return
+        }
+        val names = voices.map { v -> "${v.locale.displayCountry} — ${v.name}${if (v.isNetworkConnectionRequired) " (online)" else ""}" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Tap a voice to hear it")
             .setItems(names) { _, i ->
                 val v = voices[i]
                 t.voice = v
                 store.voice = v.name
-                speak("Top o' the evening, Capitan. How do I sound?")
+                speak("Top o' the evening, Bone. How do I sound?")
             }
             .setNegativeButton("Done", null)
             .show()
