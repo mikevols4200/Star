@@ -153,6 +153,14 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun newChat() { brain.clear() }
 
+        @JavascriptInterface fun testBrain() {
+            thread {
+                js("window.settingsStatus && settingsStatus('Testing… this can take up to a minute.')")
+                val r = brain.testGemini()
+                js("window.settingsStatus && settingsStatus(${JSONObject.quote(r)})")
+            }
+        }
+
         @JavascriptInterface fun checkUpdates() {
             thread {
                 val msg = try { Updater.check(this@MainActivity, build) { p -> js("window.settingsStatus && settingsStatus(${JSONObject.quote(p)})") } }

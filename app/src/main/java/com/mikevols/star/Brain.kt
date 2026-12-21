@@ -107,7 +107,7 @@ class Brain(private val store: Store, private val tools: Tools) {
 
     // ================= Gemini (free key from aistudio.google.com) =================
     private val gHistory = JSONArray()
-    private val geminiModels = listOf("gemini-3.8-flash", "gemini-flash-latest", "gemini-3.6-flash", "gemini-3.5-flash-lite")
+    private val geminiModels = listOf("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.6-flash", "gemini-flash-latest")
     var lastError = ""
 
     private fun geminiTools(): JSONArray {
@@ -176,8 +176,8 @@ class Brain(private val store: Store, private val tools: Tools) {
     private var thinkingCfgOk = true
 
     private fun callGemini(): JSONObject? {
-        val deadline = System.currentTimeMillis() + 30_000
-        val order = (listOfNotNull(store.geminiModel) + geminiModels).distinct().take(3)
+        val deadline = System.currentTimeMillis() + 40_000
+        val order = (listOfNotNull(store.geminiModel).filter { it in geminiModels } + geminiModels).distinct().take(3)
         for (model in order) {
             var attempt = 0
             while (attempt < 2) {
@@ -194,7 +194,7 @@ class Brain(private val store: Store, private val tools: Tools) {
                     .put("generationConfig", gen)
                 try {
                     val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
-                    c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = minOf(20_000L, left).toInt(); c.doOutput = true
+                    c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = minOf(25_000L, left).toInt(); c.doOutput = true
                     c.setRequestProperty("content-type", "application/json")
                     c.setRequestProperty("x-goog-api-key", store.geminiKey)
                     c.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -213,7 +213,7 @@ class Brain(private val store: Store, private val tools: Tools) {
                     }
                     if (code == 401 || (code == 400 && "api key" in err.lowercase())) return null
                 } catch (e: java.net.SocketTimeoutException) {
-                    lastError = "Google took too long to answer."
+                    lastError = if ((e.message ?: "").contains("connect", true)) "Couldn't connect to Google ($model)." else "Google took too long to answer ($model)."
                 } catch (e: java.io.IOException) {
                     lastError = "I can't reach the internet right now."
                     return null
@@ -223,6 +223,31 @@ class Brain(private val store: Store, private val tools: Tools) {
             if (store.geminiModel == model) store.geminiModel = null
         }
         return null
+    }
+
+    /** Tries each Google model with a tiny question and reports how each one did. */
+    fun testGemini(): String {
+        if (store.geminiKey.isBlank()) return "No free key saved yet."
+        val out = StringBuilder()
+        for (model in geminiModels) {
+            val t0 = System.currentTimeMillis()
+            val res = try {
+                val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 20000; c.doOutput = true
+                c.setRequestProperty("content-type", "application/json")
+                c.setRequestProperty("x-goog-api-key", store.geminiKey)
+                val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", "Say hi in three words.")))))
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = c.responseCode
+                if (code in 200..299) "works" else {
+                    val err = try { c.errorStream?.bufferedReader()?.readText().orEmpty() } catch (e: Exception) { "" }
+                    "error $code " + (Regex("\"message\":\\s*\"([^\"]{0,80})").find(err)?.groupValues?.get(1) ?: "")
+                }
+            } catch (e: java.net.SocketTimeoutException) { if ((e.message ?: "").contains("connect", true)) "couldn't connect" else "timed out" }
+              catch (e: Exception) { "failed: ${e.javaClass.simpleName}" }
+            out.append("$model: $res (${(System.currentTimeMillis() - t0) / 100 / 10.0}s)\n")
+        }
+        return out.toString().trim()
     }
 
     fun clear() { while (history.length() > 0) history.remove(0); while (gHistory.length() > 0) gHistory.remove(0) }

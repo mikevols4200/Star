@@ -38,7 +38,7 @@
   .row { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px; background:#121218; border-radius:10px; margin-bottom:8px; font-size:15px; }
   .row small { display:block; opacity:.6; }
   .row button { background:none; border:1px solid #44444f; color:#fff; border-radius:8px; padding:8px 10px; font-size:13px; flex:none; }
-  .status { min-height:20px; font-size:14px; color:#2ee6a6; margin-top:8px; }
+  .status { min-height:20px; font-size:14px; color:#2ee6a6; margin-top:8px; white-space:pre-wrap; }
   #notePanel pre { white-space:pre-wrap; font:18px/1.6 system-ui, sans-serif; background:#121218; border-radius:12px; padding:16px; flex:1; overflow:auto; }
   #notePanel pre .done { opacity:.5; }
 </style>
@@ -81,6 +81,7 @@
 
   <h3>App</h3>
   <button class="btn" onclick="Android.checkUpdates()">Check for updates</button>
+  <button class="btn" onclick="Android.testBrain()">Test the brain</button>
   <button class="btn" onclick="Android.newChat(); settingsStatus('Started a fresh conversation.')">Start a fresh conversation</button>
   <p id="build" style="margin-top:10px"></p>
   <div class="status" id="status"></div>
