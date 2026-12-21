@@ -17,6 +17,8 @@ Every change pushed to `main` builds a new Star.apk automatically. Installing it
 - **Calls:** "call Dave" dials straight away.
 - **Alarms and timers:** "wake me at 6:30 on weekdays", "set a 20 minute timer".
 - **Calendar and reminders:** "what's coming up this week?", "put the Smith job on Thursday at 8", "remind me at 4 to call the supplier". The phone notifies you before things start.
+- **Web search:** news, weather, scores, prices, store hours, anything current, through Google Search on the free key.
+- **Shows you things:** "show me pictures of...", "pull up directions to...", videos and web pages open on screen.
 - **Contacts:** "text Mom" or "call Dave" uses your phone's contacts.
 - **Notes and job lists:** one note per job ("Smith kitchen"), add or remove materials by voice, and "pull up the Smith job" shows it on screen.
 - **Privacy filter:** bank, credit card, payment-app and security-code texts are never sent to the AI. Star only tells you one arrived. Long account or card numbers are hidden in everything else.

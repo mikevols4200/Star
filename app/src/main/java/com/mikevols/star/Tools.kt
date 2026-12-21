@@ -101,6 +101,11 @@ class Tools(
             props("title" to str("Words from the event's title."), "date" to str("The event's date, YYYY-MM-DD.")), "title", "date"))
         put(tool("remind_me", "Remind Bone about something at a set time (a phone notification with sound).",
             props("when" to str("Local time, YYYY-MM-DDTHH:MM."), "what" to str("What to remind him about.")), "when", "what"))
+        put(tool("web_search", "Look something up on the internet: news, weather, sports scores, prices, store hours, how-to, or any fact that may have changed or that you're not sure of.",
+            props("query" to str("What to look up, as you'd type it into Google.")), "query"))
+        put(tool("show_on_screen", "Pop something up on Bone's screen when he wants to see it: pictures, a map or directions, videos, search results, or a web page.",
+            props("what" to str("What to show, e.g. 'pictures of a 1969 Camaro', 'Home Depot near me', or a web address."),
+                  "kind" to str("One of: images, map, directions, videos, web, page. Use 'page' only for a web address.")), "what", "kind"))
         put(tool("remember", "Save a lasting fact about Bone (likes, people in his life, how he works, his preferences) so you know it in future chats. Use it on your own whenever he tells you something worth keeping.",
             props("fact" to str("The fact, as one short sentence.")), "fact"))
         put(tool("forget", "Forget something you remembered about Bone, when he asks or it's no longer true.",
@@ -130,6 +135,8 @@ class Tools(
             "add_event" -> addEvent(input.getString("title"), input.getString("start"), input.optInt("minutes", 60), input.optString("location", ""), input.optInt("remind_minutes_before", 30))
             "delete_event" -> deleteEvent(input.getString("title"), input.getString("date"))
             "remind_me" -> addEvent("Reminder: " + input.getString("what"), input.getString("when"), 15, "", 0).replace("Added", "Reminder set:")
+            "web_search" -> webSearch(input.getString("query"))
+            "show_on_screen" -> showOnScreen(input.getString("what"), input.optString("kind", "web"))
             "remember" -> { val f = input.getString("fact").trim(); store.memory = (store.memory + f).distinct().takeLast(150); "Remembered." }
             "forget" -> { val w = input.getString("fact").lowercase(); val before = store.memory
                 val after = before.filterNot { w in it.lowercase() }; store.memory = after
@@ -288,6 +295,58 @@ class Tools(
         val sms = SmsManager.getDefault()
         sms.sendMultipartTextMessage(number, null, sms.divideMessage(message), null, null)
         return "Text sent to ${nameFor(number) ?: number}."
+    }
+
+    // ---------------- web search (Google Search through the free Gemini key) ----------------
+    private fun webSearch(query: String): String {
+        if (store.geminiKey.isBlank()) return "Web search needs the free Google key in settings."
+        val models = (listOfNotNull(store.geminiModel) + listOf("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.6-flash", "gemini-flash-latest")).distinct()
+        val now = java.text.SimpleDateFormat("EEEE, MMMM d, yyyy, h:mm a", java.util.Locale.US).format(java.util.Date())
+        val body = JSONObject()
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text",
+                "Search the web and answer briefly and plainly, in a few sentences, with the key facts and numbers. It is now $now, US Central time. Question: $query")))))
+            .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+        var problem = "Search didn't work."
+        for (model in models.take(3)) {
+            try {
+                val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 25000; c.doOutput = true
+                c.setRequestProperty("content-type", "application/json")
+                c.setRequestProperty("x-goog-api-key", store.geminiKey)
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = c.responseCode
+                if (code !in 200..299) { problem = if (code == 429) "Google's free search allowance is used up for now." else "Search error $code."; if (code == 429) break; continue }
+                val cand = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("candidates")?.optJSONObject(0) ?: continue
+                val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: continue
+                val text = (0 until parts.length()).mapNotNull { parts.getJSONObject(it).optString("text").takeIf { s -> s.isNotBlank() } }.joinToString(" ").trim()
+                if (text.isBlank()) continue
+                val sites = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")?.let { ch ->
+                    (0 until ch.length()).mapNotNull { ch.getJSONObject(it).optJSONObject("web")?.let { w -> "${w.optString("title")}: ${w.optString("uri")}" } }.distinct().take(3)
+                }.orEmpty()
+                return text + if (sites.isNotEmpty()) "\n(Sources, which you can open with show_on_screen kind 'page': ${sites.joinToString(" | ")})" else ""
+            } catch (e: java.net.SocketTimeoutException) { problem = "Search took too long." }
+              catch (e: java.io.IOException) { return "I can't reach the internet right now." }
+        }
+        return problem
+    }
+
+    private fun showOnScreen(what: String, kind: String): String {
+        val q = Uri.encode(what)
+        val (uri, label) = when (kind.lowercase()) {
+            "page" -> Uri.parse(if (what.startsWith("http")) what else "https://$what") to "the page"
+            "images" -> Uri.parse("https://www.google.com/search?tbm=isch&q=$q") to "pictures"
+            "map" -> Uri.parse("geo:0,0?q=$q") to "the map"
+            "directions" -> Uri.parse("google.navigation:q=$q") to "directions"
+            "videos" -> Uri.parse("https://www.youtube.com/results?search_query=$q") to "videos"
+            else -> Uri.parse("https://www.google.com/search?q=$q") to "search results"
+        }
+        return try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Opened $label for '$what' on his screen. When he's done, he can come back to Star."
+        } catch (e: Exception) {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Opened a Google search for '$what'."
+        }
     }
 
     // ---------------- calls, alarms, timers ----------------
