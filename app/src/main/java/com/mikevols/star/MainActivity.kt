@@ -110,7 +110,7 @@ class MainActivity : Activity() {
                 .put("accounts", accounts)
                 .put("memory", JSONArray(store.memory))
                 .put("build", build)
-                .put("lastError", brain.lastError)
+                .put("lastError", listOf(brain.lastError, voiceProblem.let { if (it.isBlank()) "" else "voice: $it" }).filter { it.isNotBlank() }.joinToString(" · "))
                 .toString()
         }
 
@@ -198,6 +198,8 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        try { player?.stop(); player?.release() } catch (e: Exception) {}
+        player = null; speaking = false
         main.removeCallbacksAndMessages(null)
         try { recognizer?.cancel() } catch (e: Exception) {}
         listening = false
@@ -208,7 +210,7 @@ class MainActivity : Activity() {
     /** Tapping the face wakes her up, in case it's too loud to say her name. */
     private fun micPressed() {
         when {
-            speaking -> { tts?.stop(); speaking = false; awake = false; listenSoon(200) }
+            speaking -> { tts?.stop(); try { player?.stop() } catch (e: Exception) {}; stopTalking(); awake = false }
             busy -> {}
             else -> { awake = true; restart() }
         }
@@ -335,17 +337,86 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun speak(text: String) {
+    private val speaker by lazy { Speaker(this, store) }
+    private var player: android.media.MediaPlayer? = null
+    var voiceProblem = ""
+
+    private fun speak(text: String, voiceOverride: String? = null) {
         caption(text)
         try { recognizer?.cancel() } catch (e: Exception) {}
         listening = false
         muteBeeps(false)
-        if (!ttsReady) { setMode("idle"); listenSoon(300); return }
+        speaking = true
+        val natural = (voiceOverride != null || store.voiceMode == "natural") && store.geminiKey.isNotBlank()
+        if (natural) {
+            setMode("thinking")
+            thread {
+                val file = speaker.synth(text, voiceOverride ?: store.naturalVoice)
+                main.post {
+                    if (file != null) { voiceProblem = ""; playFile(file) }
+                    else { voiceProblem = speaker.lastError; phoneSpeak(text) }
+                }
+            }
+        } else phoneSpeak(text)
+    }
+
+    private fun phoneSpeak(text: String) {
+        if (!ttsReady) { speaking = false; setMode("idle"); listenSoon(300); return }
         speaking = true
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "star-${System.currentTimeMillis()}")
     }
 
+    private fun playFile(f: java.io.File) {
+        try { player?.release() } catch (e: Exception) {}
+        val p = android.media.MediaPlayer()
+        player = p
+        try {
+            p.setDataSource(f.absolutePath)
+            p.setOnCompletionListener { stopTalking() }
+            p.setOnErrorListener { _, _, _ -> stopTalking(); true }
+            p.prepare()
+            setMode("talking")
+            p.start()
+            // Lip movement: nudge the mouth a few times a second while she talks.
+            val pulse = object : Runnable { override fun run() { if (player === p && p.isPlaying) { js("window.wordPulse && wordPulse()"); main.postDelayed(this, 220L + (Math.random() * 160).toLong()) } } }
+            main.post(pulse)
+        } catch (e: Exception) { stopTalking() }
+    }
+
+    private fun stopTalking() {
+        try { player?.release() } catch (e: Exception) {}
+        player = null
+        speaking = false
+        lastHeard = System.currentTimeMillis()
+        setMode("idle")
+        listenSoon(250)
+    }
+
     private fun chooseVoice() {
+        AlertDialog.Builder(this)
+            .setTitle("Star's voice")
+            .setItems(arrayOf("Natural voices (sound like a real person)", "Phone voices (robotic, always work)")) { _, i ->
+                if (i == 0) chooseNatural() else choosePhone()
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun chooseNatural() {
+        if (store.geminiKey.isBlank()) { caption("Save the free Google key first, then pick a natural voice."); return }
+        val names = Speaker.VOICES.map { (n, d) -> "$n — $d${if (store.voiceMode == "natural" && store.naturalVoice == n) "  ✓" else ""}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Tap one to hear it, it takes a second")
+            .setItems(names) { _, i ->
+                val v = Speaker.VOICES[i].first
+                store.naturalVoice = v; store.voiceMode = "natural"
+                speak("Top o' the evening, Bone. This is how I'd sound. Like it?", v)
+                main.postDelayed({ chooseNatural() }, 400)
+            }
+            .setNegativeButton("Done", null).show()
+    }
+
+    private fun choosePhone() {
+        store.voiceMode = "phone"
         // Start a fresh voice engine, so a change made in the phone's Text-to-speech settings shows up.
         tts?.shutdown(); ttsReady = false
         tts = TextToSpeech(this) { status ->

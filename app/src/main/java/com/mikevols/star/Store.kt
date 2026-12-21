@@ -83,6 +83,15 @@ class Store(private val ctx: Context) {
         get() = prefs.getString("geminiModel", null)
         set(v) = prefs.edit().putString("geminiModel", v).apply()
 
+    /** "natural" = Google's AI voice (free key), "phone" = the phone's built-in voice. */
+    var voiceMode: String
+        get() = prefs.getString("voiceMode", "natural") ?: "natural"
+        set(v) = prefs.edit().putString("voiceMode", v).apply()
+
+    var naturalVoice: String
+        get() = prefs.getString("naturalVoice", "Algenib") ?: "Algenib"
+        set(v) = prefs.edit().putString("naturalVoice", v).apply()
+
     var voice: String?
         get() = prefs.getString("voice", null)
         set(v) = prefs.edit().putString("voice", v).apply()
