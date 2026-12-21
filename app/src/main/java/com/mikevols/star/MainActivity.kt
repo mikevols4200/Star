@@ -110,6 +110,7 @@ class MainActivity : Activity() {
                 .put("accounts", accounts)
                 .put("memory", JSONArray(store.memory))
                 .put("build", build)
+                .put("lastError", brain.lastError)
                 .toString()
         }
 
@@ -297,6 +298,8 @@ class MainActivity : Activity() {
         busy = true
         awake = true
         setMode("thinking")
+        val started = System.currentTimeMillis()
+        main.postDelayed({ if (busy && System.currentTimeMillis() - started >= 6000) caption("Still thinking…") }, 6000)
         thread {
             var problem = ""
             val reply = try { brain.ask(said) } catch (e: Exception) { problem = e.message.orEmpty(); null }

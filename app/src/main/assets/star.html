@@ -115,7 +115,7 @@ function render(){
   $('keyState').textContent = s.hasKey ? (s.hasGemini ? 'Claude key saved, but the free key is being used. Clear the free key to use Claude.' : 'Claude key saved. Star is using Claude.') : 'Not needed. Only if you want the paid, more private brain.';
   if ($('accounts')) $('accounts').innerHTML = s.accounts.length ? s.accounts.map(a => `<div class="row"><div>${esc(a.label)}${a.isDefault ? ' ★' : ''}<small>${esc(a.email)}</small></div><div>${a.isDefault ? '' : `<button data-def="${esc(a.email)}">Default</button> `}<button data-del="${esc(a.email)}">Remove</button></div></div>`).join('') : '<p>No email accounts yet.</p>';
   $('memory').innerHTML = s.memory.map((m, i) => `<div class="row"><div>${esc(m)}</div><button data-forget="${i}">Forget</button></div>`).join('');
-  $('build').textContent = 'Build ' + s.build;
+  $('build').textContent = 'Build ' + s.build + (s.lastError ? ' · Last problem: ' + s.lastError : '');
 }
 $('settings').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;

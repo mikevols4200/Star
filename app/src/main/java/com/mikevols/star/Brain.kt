@@ -173,39 +173,52 @@ class Brain(private val store: Store, private val tools: Tools) {
         }
     }
 
+    private var thinkingCfgOk = true
+
     private fun callGemini(): JSONObject? {
-        val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
-            .put("contents", gHistory)
-            .put("tools", geminiTools())
-            .put("generationConfig", JSONObject().put("maxOutputTokens", 1024))
-        val order = (listOfNotNull(store.geminiModel) + geminiModels).distinct()
+        val deadline = System.currentTimeMillis() + 30_000
+        val order = (listOfNotNull(store.geminiModel) + geminiModels).distinct().take(3)
         for (model in order) {
-            try {
-                val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
-                c.requestMethod = "POST"; c.connectTimeout = 10000; c.readTimeout = 35000; c.doOutput = true
-                c.setRequestProperty("content-type", "application/json")
-                c.setRequestProperty("x-goog-api-key", store.geminiKey)
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
-                val code = c.responseCode
-                if (code in 200..299) {
-                    store.geminiModel = model
-                    return JSONObject(c.inputStream.bufferedReader().readText())
+            var attempt = 0
+            while (attempt < 2) {
+                attempt++
+                val left = deadline - System.currentTimeMillis()
+                if (left < 3000) { lastError = "Google took too long to answer. Try again."; return null }
+                val gen = JSONObject().put("maxOutputTokens", 1024)
+                // Keep the brain's "thinking" short so answers come back quickly.
+                if (thinkingCfgOk) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
+                val body = JSONObject()
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt()))))
+                    .put("contents", gHistory)
+                    .put("tools", geminiTools())
+                    .put("generationConfig", gen)
+                try {
+                    val c = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as HttpURLConnection
+                    c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = minOf(20_000L, left).toInt(); c.doOutput = true
+                    c.setRequestProperty("content-type", "application/json")
+                    c.setRequestProperty("x-goog-api-key", store.geminiKey)
+                    c.outputStream.use { it.write(body.toString().toByteArray()) }
+                    val code = c.responseCode
+                    if (code in 200..299) {
+                        store.geminiModel = model
+                        return JSONObject(c.inputStream.bufferedReader().readText())
+                    }
+                    val err = try { c.errorStream?.bufferedReader()?.readText().orEmpty() } catch (e: Exception) { "" }
+                    if (code == 400 && thinkingCfgOk && "thinking" in err.lowercase()) { thinkingCfgOk = false; continue }
+                    lastError = when (code) {
+                        400 -> if ("api key" in err.lowercase() || "API_KEY" in err) "The Google key isn't right. Check it in settings." else "Google didn't understand the request."
+                        401, 403 -> "The Google key isn't right. Check it in settings."
+                        429 -> "I've hit Google's free limit for now. Try again in a minute."
+                        else -> "Google had a problem, code $code."
+                    }
+                    if (code == 401 || (code == 400 && "api key" in err.lowercase())) return null
+                } catch (e: java.net.SocketTimeoutException) {
+                    lastError = "Google took too long to answer."
+                } catch (e: java.io.IOException) {
+                    lastError = "I can't reach the internet right now."
+                    return null
                 }
-                val err = try { c.errorStream?.bufferedReader()?.readText().orEmpty() } catch (e: Exception) { "" }
-                lastError = when (code) {
-                    400 -> if ("API_KEY" in err || "API key" in err) "The Google key isn't right. Check it in settings." else "Google didn't understand the request."
-                    401, 403 -> "The Google key isn't right. Check it in settings."
-                    429 -> "I've hit Google's free limit for now. Try again in a minute."
-                    else -> "Google had a problem, code $code."
-                }
-                // A missing model, a busy one, or one not on the free plan: try the next one.
-                if (code == 401 || (code == 400 && "API" in err && "key" in err.lowercase())) return null
-            } catch (e: java.net.SocketTimeoutException) {
-                lastError = "Google took too long to answer."
-            } catch (e: java.io.IOException) {
-                lastError = "I can't reach the internet right now."
-                return null
+                break
             }
             if (store.geminiModel == model) store.geminiModel = null
         }
