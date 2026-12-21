@@ -49,9 +49,9 @@ class MainActivity : Activity() {
         window.navigationBarColor = 0xFF050507.toInt()
 
         store = Store(this)
-        val tools = Tools(this, store) { title, text ->
-            js("window.showNote && showNote(${JSONObject.quote(title)}, ${JSONObject.quote(text)})")
-        }
+        val tools = Tools(this, store,
+            onShowNote = { title, text -> js("window.showNote && showNote(${JSONObject.quote(title)}, ${JSONObject.quote(text)})") },
+            onTakePhoto = { purpose -> main.postDelayed({ openCamera(purpose) }, 2500) })
         brain = Brain(store, tools)
 
         web = WebView(this)
@@ -96,6 +96,7 @@ class MainActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface fun onMic() = main.post { micPressed() }
+        @JavascriptInterface fun takePhoto() = main.post { openCamera("") }
         @JavascriptInterface fun settingsShown(open: Boolean) = main.post {
             settingsOpen = open
             if (open) { try { recognizer?.cancel() } catch (e: Exception) {}; listening = false; muteBeeps(false) } else listenSoon(300)
@@ -454,6 +455,51 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Done", null)
             .show()
+    }
+
+    // ---------- camera ----------
+    private var photoFile: java.io.File? = null
+    private var photoPurpose = ""
+
+    private fun openCamera(purpose: String) {
+        photoPurpose = purpose
+        val dir = java.io.File(cacheDir, "photos").apply { mkdirs() }
+        val f = java.io.File(dir, "snap.jpg"); f.delete(); photoFile = f
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f)
+        val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try { busy = true; startActivityForResult(i, 77) } catch (e: Exception) { busy = false; speak("I couldn't open the camera.") }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 77) return
+        busy = false
+        val f = photoFile
+        if (resultCode != RESULT_OK || f == null || !f.exists() || f.length() == 0L) { speak("No photo, no worries."); return }
+        busy = true
+        setMode("thinking"); caption("Looking at the photo…")
+        thread {
+            val jpeg = shrink(f)
+            val ask = "Here's the photo I just took" + (if (photoPurpose.isNotBlank()) " ($photoPurpose)" else "") +
+                ". Tell me what you see that matters. If it's a price tag, read the item, size and price."
+            var problem = ""
+            val reply = try { brain.ask(ask, jpeg) } catch (e: Exception) { problem = e.message.orEmpty(); null }
+            main.post { busy = false; speak(reply ?: "I couldn't read the photo. ${if (problem.isNotBlank() && problem != "no answer") problem else "Try again."}") }
+        }
+    }
+
+    /** Phone photos are huge; shrink to about 1280 pixels so they send fast. */
+    private fun shrink(f: java.io.File): ByteArray {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.absolutePath, o)
+        var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= 1280) s *= 2
+        var bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
+        val rot = try { when (androidx.exifinterface.media.ExifInterface(f.absolutePath).getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f } } catch (e: Exception) { 0f }
+        if (rot != 0f) bmp = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { postRotate(rot) }, true)
+        val out = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+        return out.toByteArray()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

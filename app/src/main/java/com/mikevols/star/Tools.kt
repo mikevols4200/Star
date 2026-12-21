@@ -41,7 +41,8 @@ import javax.mail.search.FlagTerm
 class Tools(
     private val ctx: Context,
     private val store: Store,
-    private val onShowNote: (title: String, text: String) -> Unit
+    private val onShowNote: (title: String, text: String) -> Unit,
+    private val onTakePhoto: (purpose: String) -> Unit = {}
 ) {
 
     private val hidden = setOf("check_email", "read_email", "send_email")   // email turned off at Bone's request
@@ -106,6 +107,8 @@ class Tools(
         put(tool("show_on_screen", "Pop something up on Bone's screen when he wants to see it: pictures, a map or directions, videos, search results, or a web page.",
             props("what" to str("What to show, e.g. 'pictures of a 1969 Camaro', 'Home Depot near me', or a web address."),
                   "kind" to str("One of: images, map, directions, videos, web, page. Use 'page' only for a web address.")), "what", "kind"))
+        put(tool("take_photo", "Open the camera so Bone can snap a photo (a price tag, a part, a measurement, a receipt). You'll get the photo in his next message.",
+            props("purpose" to str("What the photo is for, e.g. 'price for the Smith job'.")), "purpose"))
         put(tool("remember", "Save a lasting fact about Bone (likes, people in his life, how he works, his preferences) so you know it in future chats. Use it on your own whenever he tells you something worth keeping.",
             props("fact" to str("The fact, as one short sentence.")), "fact"))
         put(tool("forget", "Forget something you remembered about Bone, when he asks or it's no longer true.",
@@ -136,6 +139,7 @@ class Tools(
             "delete_event" -> deleteEvent(input.getString("title"), input.getString("date"))
             "remind_me" -> addEvent("Reminder: " + input.getString("what"), input.getString("when"), 15, "", 0).replace("Added", "Reminder set:")
             "web_search" -> webSearch(input.getString("query"))
+            "take_photo" -> { onTakePhoto(input.optString("purpose", "")); "The camera is open. Tell him to snap it; the photo comes in his next message." }
             "show_on_screen" -> showOnScreen(input.getString("what"), input.optString("kind", "web"))
             "remember" -> { val f = input.getString("fact").trim(); store.memory = (store.memory + f).distinct().takeLast(150); "Remembered." }
             "forget" -> { val w = input.getString("fact").lowercase(); val before = store.memory

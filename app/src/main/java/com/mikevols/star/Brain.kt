@@ -26,6 +26,10 @@ class Brain(private val store: Store, private val tools: Tools) {
             and search the web. Use web_search for anything current or that you aren't sure of: news,
             weather, scores, prices, store hours, directions, how-to. Say where the answer came from only if it matters.
             When he wants to see something (pictures, a map, directions, a video, a web page), use show_on_screen.
+            You can take photos with take_photo (or he can tap the camera button). When pricing materials at a
+            store like Lowe's or Home Depot, read each price tag: item, size, price. Ask how many he needs if he
+            hasn't said, then add a line to that job's note like "2x4x8 stud, $4.12 each x 20 = $82.40" and tell
+            him the new running total. Keep the note's last line as "TOTAL: $...".
             When he asks what's coming up, check the calendar. When he mentions a future appointment
             or job date, offer to put it on the calendar. He works jobs, so keep
             one note per job (like "Smith kitchen") with its materials list, one item per line.
@@ -51,14 +55,31 @@ class Brain(private val store: Store, private val tools: Tools) {
     private fun memoryText() = store.memory.joinToString("\n") { "- " + it }
 
     /** Returns the words Star should say. Runs on a background thread. */
-    fun ask(said: String): String =
-        if (store.geminiKey.isNotBlank()) askGemini(said) else askClaude(said)
+    fun ask(said: String, photo: ByteArray? = null): String =
+        try { if (store.geminiKey.isNotBlank()) askGemini(said, photo) else askClaude(said, photo) }
+        finally { if (photo != null) dropPhotos() }
+
+    /** Photos are big; once answered, keep just a note that there was one. */
+    private fun dropPhotos() {
+        for (i in 0 until gHistory.length()) {
+            val parts = gHistory.getJSONObject(i).optJSONArray("parts") ?: continue
+            for (j in 0 until parts.length()) if (parts.getJSONObject(j).has("inlineData")) parts.put(j, JSONObject().put("text", "[photo]"))
+        }
+        for (i in 0 until history.length()) {
+            val content = history.getJSONObject(i).opt("content") as? JSONArray ?: continue
+            for (j in 0 until content.length()) if (content.getJSONObject(j).optString("type") == "image") content.put(j, JSONObject().put("type", "text").put("text", "[photo]"))
+        }
+    }
 
     fun hasBrain() = store.geminiKey.isNotBlank() || store.apiKey.isNotBlank()
 
     // ================= Claude =================
-    private fun askClaude(said: String): String {
-        history.put(JSONObject().put("role", "user").put("content", said))
+    private fun askClaude(said: String, photo: ByteArray? = null): String {
+        if (photo == null) history.put(JSONObject().put("role", "user").put("content", said))
+        else history.put(JSONObject().put("role", "user").put("content", JSONArray()
+            .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg")
+                .put("data", android.util.Base64.encodeToString(photo, android.util.Base64.NO_WRAP))))
+            .put(JSONObject().put("type", "text").put("text", said))))
         repeat(8) {
             val resp = callClaude() ?: run { history.remove(history.length() - 1); throw Exception("no answer") }
             val content = resp.getJSONArray("content")
@@ -136,8 +157,11 @@ class Brain(private val store: Store, private val tools: Tools) {
         return JSONArray().put(JSONObject().put("functionDeclarations", decls))
     }
 
-    private fun askGemini(said: String): String {
-        gHistory.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", said))))
+    private fun askGemini(said: String, photo: ByteArray? = null): String {
+        val first = JSONArray().put(JSONObject().put("text", said))
+        if (photo != null) first.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg")
+            .put("data", android.util.Base64.encodeToString(photo, android.util.Base64.NO_WRAP))))
+        gHistory.put(JSONObject().put("role", "user").put("parts", first))
         repeat(8) {
             val resp = callGemini() ?: run { gHistory.remove(gHistory.length() - 1); throw Exception(lastError.ifBlank { "no answer" }) }
             val cand = resp.optJSONArray("candidates")?.optJSONObject(0)
