@@ -1,7 +1,14 @@
 package com.mikevols.star
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import java.util.Calendar
+import java.util.TimeZone
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import android.provider.Telephony
@@ -67,6 +74,27 @@ class Tools(
         put(tool("show_note", "Open a note on the screen so Capitan can look at it, and return its text.",
             props("title" to str("Note name.")), "title"))
         put(tool("list_notes", "List the names of all saved notes.", props()))
+        put(tool("make_call", "Phone someone. Say who you're calling first; no need to ask permission unless the name is unclear.",
+            props("to" to str("A contact name or a phone number.")), "to"))
+        put(tool("set_alarm", "Set an alarm in the phone's clock app.",
+            props("hour" to int("Hour, 0-23."), "minute" to int("Minute, 0-59."),
+                  "label" to str("Optional label."),
+                  "days" to str("Optional repeat days, e.g. 'mon,tue,wed,thu,fri'. Leave out for a one-time alarm.")), "hour", "minute"))
+        put(tool("set_timer", "Start a countdown timer.",
+            props("minutes" to int("Length in minutes."), "label" to str("Optional label.")), "minutes"))
+        put(tool("list_events", "List what's on Capitan's calendar.",
+            props("from_date" to str("Start date YYYY-MM-DD. Leave out for today."),
+                  "days" to int("How many days to cover, default 7."))))
+        put(tool("add_event", "Put something on Capitan's calendar. The phone will remind him before it starts.",
+            props("title" to str("What it is."),
+                  "start" to str("Local start time, YYYY-MM-DDTHH:MM. For an all-day item use just YYYY-MM-DD."),
+                  "minutes" to int("How long, default 60."),
+                  "location" to str("Optional place."),
+                  "remind_minutes_before" to int("Minutes before to remind him, default 30.")), "title", "start"))
+        put(tool("delete_event", "Remove an event from the calendar. Only after he confirms.",
+            props("title" to str("Words from the event's title."), "date" to str("The event's date, YYYY-MM-DD.")), "title", "date"))
+        put(tool("remind_me", "Remind Capitan about something at a set time (a phone notification with sound).",
+            props("when" to str("Local time, YYYY-MM-DDTHH:MM."), "what" to str("What to remind him about.")), "when", "what"))
         put(tool("remember", "Save a lasting fact about Capitan (likes, people in his life, how he works, his preferences) so you know it in future chats. Use it on your own whenever he tells you something worth keeping.",
             props("fact" to str("The fact, as one short sentence.")), "fact"))
         put(tool("forget", "Forget something you remembered about Capitan, when he asks or it's no longer true.",
@@ -89,6 +117,13 @@ class Tools(
             "show_note" -> showNote(input.getString("title"))
             "list_notes" -> listNotes()
             "delete_note" -> deleteNote(input.getString("title"))
+            "make_call" -> makeCall(input.getString("to"))
+            "set_alarm" -> setAlarm(input.getInt("hour"), input.getInt("minute"), input.optString("label", ""), input.optString("days", ""))
+            "set_timer" -> setTimer(input.getInt("minutes"), input.optString("label", ""))
+            "list_events" -> listEvents(input.optString("from_date", ""), input.optInt("days", 7).coerceIn(1, 60))
+            "add_event" -> addEvent(input.getString("title"), input.getString("start"), input.optInt("minutes", 60), input.optString("location", ""), input.optInt("remind_minutes_before", 30))
+            "delete_event" -> deleteEvent(input.getString("title"), input.getString("date"))
+            "remind_me" -> addEvent("Reminder: " + input.getString("what"), input.getString("when"), 15, "", 0).replace("Added", "Reminder set:")
             "remember" -> { val f = input.getString("fact").trim(); store.memory = (store.memory + f).distinct().takeLast(150); "Remembered." }
             "forget" -> { val w = input.getString("fact").lowercase(); val before = store.memory
                 val after = before.filterNot { w in it.lowercase() }; store.memory = after
@@ -213,6 +248,124 @@ class Tools(
         val sms = SmsManager.getDefault()
         sms.sendMultipartTextMessage(number, null, sms.divideMessage(message), null, null)
         return "Text sent to ${nameFor(number) ?: number}."
+    }
+
+    // ---------------- calls, alarms, timers ----------------
+    private fun isNumber(s: String) = s.any { it.isDigit() } && s.none { it.isLetter() }
+
+    private fun makeCall(to: String): String {
+        if (!has(Manifest.permission.CALL_PHONE)) return "I don't have permission to make calls. Allow Phone for Star in the phone's app settings."
+        val number = if (isNumber(to)) to else contactNumbers(to).firstOrNull() ?: return "I couldn't find a number for '$to' in your contacts."
+        ctx.startActivity(Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(number))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return "Calling ${nameFor(number) ?: number}."
+    }
+
+    private fun setAlarm(hour: Int, minute: Int, label: String, days: String): String {
+        val i = Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (label.isNotBlank()) i.putExtra(AlarmClock.EXTRA_MESSAGE, label)
+        val map = mapOf("sun" to Calendar.SUNDAY, "mon" to Calendar.MONDAY, "tue" to Calendar.TUESDAY, "wed" to Calendar.WEDNESDAY,
+            "thu" to Calendar.THURSDAY, "fri" to Calendar.FRIDAY, "sat" to Calendar.SATURDAY)
+        val d = days.lowercase().split(",", " ").mapNotNull { map[it.trim().take(3)] }
+        if (d.isNotEmpty()) i.putExtra(AlarmClock.EXTRA_DAYS, ArrayList(d))
+        ctx.startActivity(i)
+        return "Alarm set for %d:%02d %s.".format(if (hour % 12 == 0) 12 else hour % 12, minute, if (hour < 12) "AM" else "PM")
+    }
+
+    private fun setTimer(minutes: Int, label: String): String {
+        val i = Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, minutes * 60)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (label.isNotBlank()) i.putExtra(AlarmClock.EXTRA_MESSAGE, label)
+        ctx.startActivity(i)
+        return "Timer started for $minutes minutes."
+    }
+
+    // ---------------- calendar ----------------
+    private fun parseLocal(s: String): Pair<Long, Boolean> {
+        val t = s.trim().replace(" ", "T")
+        return if (t.length <= 10) {
+            val f = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+            f.parse(t)!!.time to true
+        } else SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).parse(t.take(16))!!.time to false
+    }
+
+    private fun calendarId(): Long? {
+        var best: Long? = null
+        ctx.contentResolver.query(CalendarContract.Calendars.CONTENT_URI,
+            arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.IS_PRIMARY, CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.VISIBLE),
+            null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                if (c.getInt(2) < CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR || c.getInt(3) == 0) continue
+                if (c.getInt(1) == 1) return c.getLong(0)
+                if (best == null) best = c.getLong(0)
+            }
+        }
+        return best
+    }
+
+    private fun listEvents(fromDate: String, days: Int): String {
+        if (!has(Manifest.permission.READ_CALENDAR)) return "I don't have permission to see the calendar. Allow Calendar for Star in the phone's app settings."
+        val start = if (fromDate.isBlank()) Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0) }.timeInMillis
+            else SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(fromDate)!!.time
+        val end = start + days * 86_400_000L
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { android.content.ContentUris.appendId(it, start); android.content.ContentUris.appendId(it, end) }.build()
+        val out = StringBuilder()
+        val fmt = SimpleDateFormat("EEE MMM d, h:mm a", Locale.US); val dayFmt = SimpleDateFormat("EEE MMM d", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        ctx.contentResolver.query(uri, arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.EVENT_LOCATION),
+            null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+            while (c.moveToNext()) {
+                val allDay = c.getInt(2) == 1
+                out.append("- ${if (allDay) dayFmt.format(Date(c.getLong(1))) + " (all day)" else fmt.format(Date(c.getLong(1)))}: ${c.getString(0)}")
+                c.getString(3)?.takeIf { it.isNotBlank() }?.let { out.append(" at $it") }
+                out.append("\n")
+            }
+        }
+        return if (out.isEmpty()) "Nothing on the calendar for those $days days." else out.toString().trim()
+    }
+
+    private fun addEvent(title: String, start: String, minutes: Int, location: String, remindBefore: Int): String {
+        if (!has(Manifest.permission.WRITE_CALENDAR)) return "I don't have permission to change the calendar. Allow Calendar for Star in the phone's app settings."
+        val cal = calendarId() ?: return "I couldn't find a calendar on the phone to add to. Make sure a Google or Samsung calendar is set up."
+        val (begin, allDay) = parseLocal(start)
+        val v = ContentValues().apply {
+            put(CalendarContract.Events.CALENDAR_ID, cal)
+            put(CalendarContract.Events.TITLE, title)
+            put(CalendarContract.Events.DTSTART, begin)
+            if (allDay) {
+                put(CalendarContract.Events.ALL_DAY, 1); put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+                put(CalendarContract.Events.DTEND, begin + 86_400_000L)
+            } else {
+                put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+                put(CalendarContract.Events.DTEND, begin + minutes.coerceAtLeast(1) * 60_000L)
+            }
+            if (location.isNotBlank()) put(CalendarContract.Events.EVENT_LOCATION, location)
+            put(CalendarContract.Events.HAS_ALARM, 1)
+        }
+        val id = ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v)?.lastPathSegment?.toLongOrNull()
+            ?: return "The calendar wouldn't take it."
+        ctx.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, ContentValues().apply {
+            put(CalendarContract.Reminders.EVENT_ID, id)
+            put(CalendarContract.Reminders.MINUTES, if (allDay) maxOf(remindBefore, 0) + 0 else remindBefore.coerceAtLeast(0))
+            put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+        })
+        val when_ = if (allDay) SimpleDateFormat("EEE MMM d", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(begin))
+            else SimpleDateFormat("EEE MMM d, h:mm a", Locale.US).format(Date(begin))
+        return "Added '$title' for $when_${if (remindBefore > 0 && !allDay) ", with a reminder $remindBefore minutes before" else ""}."
+    }
+
+    private fun deleteEvent(title: String, date: String): String {
+        if (!has(Manifest.permission.WRITE_CALENDAR)) return "I don't have permission to change the calendar."
+        val start = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date)!!.time - 43_200_000L
+        val end = start + 86_400_000L + 86_400_000L
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { android.content.ContentUris.appendId(it, start); android.content.ContentUris.appendId(it, end) }.build()
+        var found: Pair<Long, String>? = null
+        ctx.contentResolver.query(uri, arrayOf(CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.TITLE), null, null, null)?.use { c ->
+            while (c.moveToNext()) if (title.lowercase() in (c.getString(1) ?: "").lowercase()) { found = c.getLong(0) to c.getString(1); break }
+        }
+        val f = found ?: return "Couldn't find '$title' on $date."
+        ctx.contentResolver.delete(android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, f.first), null, null)
+        return "Removed '${f.second}'."
     }
 
     // ---------------- contacts ----------------
