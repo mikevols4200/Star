@@ -4,7 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -16,41 +15,31 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
-import android.text.InputType
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
     private lateinit var web: WebView
+    private lateinit var store: Store
+    private lateinit var brain: Brain
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val main = Handler(Looper.getMainLooper())
-    private val history = JSONArray()
     private var listening = false
     private var speaking = false
+    private var busy = false
 
-    private val prefs by lazy { getSharedPreferences("star", Context.MODE_PRIVATE) }
-
-    private val systemPrompt = """
-        You are Star, a warm, witty voice assistant who lives on Mike's phone. Mike goes by "Capitan".
-        Everything you say is read out loud, so talk like a person in a real conversation:
-        short answers (usually one to three sentences), no lists, no markdown, no emojis, no links.
-        Call him Capitan now and then, not every time.
-        You can't set alarms, send texts or control the phone yet. If he asks for one of those,
-        tell him plainly that it's coming in a later update, and offer what you can do now.
-    """.trimIndent()
+    private val build by lazy {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionCode
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +47,12 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = 0xFF050507.toInt()
         window.navigationBarColor = 0xFF050507.toInt()
+
+        store = Store(this)
+        val tools = Tools(this, store) { title, text ->
+            js("window.showNote && showNote(${JSONObject.quote(title)}, ${JSONObject.quote(text)})")
+        }
+        brain = Brain(store, tools)
 
         web = WebView(this)
         web.setBackgroundColor(0xFF050507.toInt())
@@ -72,10 +67,13 @@ class MainActivity : Activity() {
             if (ttsReady) setupVoice()
         }
 
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-        }
-        if (apiKey().isBlank()) main.postDelayed({ openSettings() }, 800)
+        val wanted = arrayOf(
+            Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS,
+            Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS
+        ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
+
+        if (store.apiKey.isBlank()) main.postDelayed({ js("window.openSettings && openSettings()") }, 900)
     }
 
     override fun onDestroy() {
@@ -92,14 +90,71 @@ class MainActivity : Activity() {
 
     inner class Bridge {
         @JavascriptInterface fun onMic() = main.post { micPressed() }
-        @JavascriptInterface fun openSettings() = main.post { this@MainActivity.openSettings() }
+
+        @JavascriptInterface fun getSettings(): String {
+            val accounts = JSONArray()
+            store.accounts.forEach { accounts.put(JSONObject().put("label", it.label).put("email", it.email).put("isDefault", it.isDefault)) }
+            return JSONObject()
+                .put("hasKey", store.apiKey.isNotBlank())
+                .put("accounts", accounts)
+                .put("memory", JSONArray(store.memory))
+                .put("build", build)
+                .toString()
+        }
+
+        @JavascriptInterface fun saveKey(key: String) { store.apiKey = key }
+
+        /** Returns "" if it worked, otherwise a message to show. */
+        @JavascriptInterface fun addAccount(json: String): String {
+            val o = JSONObject(json)
+            val provider = o.optString("provider")
+            val email = o.optString("email").trim()
+            val pass = o.optString("password").replace(" ", "")
+            if ("@" !in email || pass.isBlank()) return "Fill in the email address and app password."
+            val p = MailAccount.preset(provider)
+            val imap = p?.first ?: (o.optString("imapHost") to 993)
+            val smtp = p?.second ?: (o.optString("smtpHost") to 465)
+            if (imap.first.isBlank() || smtp.first.isBlank()) return "Pick a provider, or fill in the server names."
+            val label = o.optString("label").trim().ifBlank { email.substringBefore("@") }
+            val others = store.accounts.filter { it.email != email }
+            val makeDefault = o.optBoolean("isDefault") || others.isEmpty()
+            store.accounts = others.map { if (makeDefault) it.copy(isDefault = false) else it } +
+                MailAccount(label, email, pass, imap.first, imap.second, smtp.first, smtp.second, p?.third ?: true, makeDefault)
+            return ""
+        }
+
+        @JavascriptInterface fun removeAccount(email: String) {
+            val rest = store.accounts.filter { it.email != email }
+            store.accounts = if (rest.none { it.isDefault } && rest.isNotEmpty()) listOf(rest.first().copy(isDefault = true)) + rest.drop(1) else rest
+        }
+
+        @JavascriptInterface fun setDefault(email: String) {
+            store.accounts = store.accounts.map { it.copy(isDefault = it.email == email) }
+        }
+
+        @JavascriptInterface fun forget(index: Int) {
+            store.memory = store.memory.filterIndexed { i, _ -> i != index }
+        }
+
+        @JavascriptInterface fun chooseVoice() = main.post { this@MainActivity.chooseVoice() }
+
+        @JavascriptInterface fun newChat() { brain.clear() }
+
+        @JavascriptInterface fun checkUpdates() {
+            thread {
+                val msg = try { Updater.check(this@MainActivity, build) { p -> js("window.settingsStatus && settingsStatus(${JSONObject.quote(p)})") } }
+                          catch (e: Exception) { "Update failed: ${e.message}" }
+                js("window.settingsStatus && settingsStatus(${JSONObject.quote(msg)})")
+            }
+        }
     }
 
     // ---------- mic button ----------
     private fun micPressed() {
         when {
             speaking -> { tts?.stop(); speaking = false; setMode("idle") }
-            listening -> { recognizer?.stopListening() }
+            listening -> recognizer?.stopListening()
+            busy -> {}
             else -> startListening()
         }
     }
@@ -146,64 +201,31 @@ class MainActivity : Activity() {
             val said = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             if (said.isBlank()) { setMode("idle"); caption("I didn't catch that. Tap and try again."); return }
             caption(said, true)
-            askClaude(said)
+            ask(said)
         }
     }
 
     // ---------- the brain ----------
-    private fun askClaude(said: String) {
-        val key = apiKey()
-        if (key.isBlank()) { setMode("idle"); caption("I need my Claude key first. Long-press the button to add it."); return }
+    private fun ask(said: String) {
+        if (store.apiKey.isBlank()) { setMode("idle"); caption("I need my Claude key first. Long-press the button to open settings."); return }
+        busy = true
         setMode("thinking")
-        history.put(JSONObject().put("role", "user").put("content", said))
-        while (history.length() > 20) history.remove(0)
         thread {
-            val reply = try { callApi(key) } catch (e: Exception) { null }
+            val reply = try { brain.ask(said) } catch (e: Exception) { null }
             main.post {
+                busy = false
                 if (reply == null) {
-                    history.remove(history.length() - 1)
                     setMode("idle")
                     caption("I couldn't reach my brain just now. Check the internet and the Claude key, then try again.")
-                } else {
-                    history.put(JSONObject().put("role", "assistant").put("content", reply))
-                    speak(reply)
-                }
+                } else speak(reply)
             }
         }
-    }
-
-    private fun callApi(key: String): String? {
-        val body = JSONObject()
-            .put("model", "claude-haiku-5-5")
-            .put("max_tokens", 400)
-            .put("system", systemPrompt)
-            .put("messages", history)
-        val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
-        c.requestMethod = "POST"
-        c.connectTimeout = 15000; c.readTimeout = 45000
-        c.doOutput = true
-        c.setRequestProperty("content-type", "application/json")
-        c.setRequestProperty("x-api-key", key)
-        c.setRequestProperty("anthropic-version", "2023-06-01")
-        c.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (c.responseCode !in 200..299) return null
-        val json = JSONObject(c.inputStream.bufferedReader().readText())
-        val content = json.getJSONArray("content")
-        val sb = StringBuilder()
-        for (i in 0 until content.length()) {
-            val part = content.getJSONObject(i)
-            if (part.optString("type") == "text") sb.append(part.getString("text"))
-        }
-        return sb.toString().trim().ifBlank { null }
     }
 
     // ---------- the voice ----------
     private fun setupVoice() {
         val t = tts ?: return
-        t.setSpeechRate(prefs.getFloat("rate", 1.0f))
-        t.setPitch(prefs.getFloat("pitch", 1.0f))
-        val saved = prefs.getString("voice", null)
-        val voice = t.voices?.firstOrNull { it.name == saved }
+        val voice = t.voices?.firstOrNull { it.name == store.voice }
         if (voice != null) t.voice = voice else t.language = Locale.getDefault()
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { speaking = true; setMode("talking") }
@@ -220,31 +242,6 @@ class MainActivity : Activity() {
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "star-${System.currentTimeMillis()}")
     }
 
-    // ---------- settings ----------
-    private fun apiKey() = prefs.getString("key", "").orEmpty()
-
-    private fun openSettings() {
-        val pad = (20 * resources.displayMetrics.density).toInt()
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
-        box.addView(TextView(this).apply { text = "Claude key (from console.anthropic.com)" })
-        val keyField = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            hint = "sk-ant-…"
-            setText(apiKey())
-        }
-        box.addView(keyField)
-        AlertDialog.Builder(this)
-            .setTitle("Star settings")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ -> prefs.edit().putString("key", keyField.text.toString().trim()).apply() }
-            .setNeutralButton("Choose voice") { _, _ ->
-                prefs.edit().putString("key", keyField.text.toString().trim()).apply()
-                chooseVoice()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     private fun chooseVoice() {
         val t = tts ?: return
         val voices: List<Voice> = t.voices.orEmpty()
@@ -257,7 +254,7 @@ class MainActivity : Activity() {
             .setItems(names) { _, i ->
                 val v = voices[i]
                 t.voice = v
-                prefs.edit().putString("voice", v.name).apply()
+                store.voice = v.name
                 speak("Top o' the evening, Capitan. How do I sound?")
             }
             .setNegativeButton("Done", null)
@@ -266,7 +263,8 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+        val mic = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+        if (mic >= 0 && grantResults.getOrNull(mic) != PackageManager.PERMISSION_GRANTED) {
             caption("Star needs the microphone to hear you. Allow it in Settings, Apps, Star, Permissions.")
         }
     }

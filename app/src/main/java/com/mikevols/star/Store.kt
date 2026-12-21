@@ -1,0 +1,123 @@
+package com.mikevols.star
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** One email account Star can read from and send from. */
+data class MailAccount(
+    val label: String,       // what you call it: "work", "personal"
+    val email: String,
+    val password: String,    // an app password, not the normal sign-in password
+    val imapHost: String, val imapPort: Int,
+    val smtpHost: String, val smtpPort: Int, val smtpSsl: Boolean,
+    val isDefault: Boolean
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("label", label).put("email", email).put("password", password)
+        .put("imapHost", imapHost).put("imapPort", imapPort)
+        .put("smtpHost", smtpHost).put("smtpPort", smtpPort).put("smtpSsl", smtpSsl)
+        .put("isDefault", isDefault)
+
+    companion object {
+        fun fromJson(o: JSONObject) = MailAccount(
+            o.getString("label"), o.getString("email"), o.getString("password"),
+            o.getString("imapHost"), o.getInt("imapPort"),
+            o.getString("smtpHost"), o.getInt("smtpPort"), o.getBoolean("smtpSsl"),
+            o.optBoolean("isDefault")
+        )
+
+        /** Server settings for the common providers. */
+        fun preset(provider: String): Triple<Pair<String, Int>, Pair<String, Int>, Boolean>? = when (provider) {
+            "gmail" -> Triple("imap.gmail.com" to 993, "smtp.gmail.com" to 465, true)
+            "yahoo" -> Triple("imap.mail.yahoo.com" to 993, "smtp.mail.yahoo.com" to 465, true)
+            "icloud" -> Triple("imap.mail.me.com" to 993, "smtp.mail.me.com" to 587, false)
+            "outlook" -> Triple("outlook.office365.com" to 993, "smtp.office365.com" to 587, false)
+            "aol" -> Triple("imap.aol.com" to 993, "smtp.aol.com" to 465, true)
+            else -> null
+        }
+    }
+}
+
+/** What Star starts out knowing, from the chats where she was designed. */
+val SEED = listOf(
+    "His name is Mike. He goes by Bone, and his Xbox handle is Bon Capitan, so call him Capitan.",
+    "He lives in the US Central time zone.",
+    "His phone is a Samsung Galaxy Note 20 and his computer is a Chromebook.",
+    "He works jobs (trade work) and keeps a materials list for each job.",
+    "He likes Irish things: Celtic skulls, the Irish flag, green, white and orange.",
+    "He has a project called Siopa Studios.",
+    "He likes things short and to the point, and gets annoyed by long explanations.",
+    "He named you Star because it's one easy word to say."
+)
+
+/** Settings and secrets, kept encrypted on the phone. Notes live in a plain file. */
+class Store(private val ctx: Context) {
+
+    private val prefs: SharedPreferences by lazy {
+        try {
+            val key = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+            EncryptedSharedPreferences.create(
+                ctx, "star_secure", key,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        } catch (e: Exception) {
+            ctx.getSharedPreferences("star_fallback", Context.MODE_PRIVATE)
+        }
+    }
+
+    var apiKey: String
+        get() = prefs.getString("key", "").orEmpty()
+        set(v) = prefs.edit().putString("key", v.trim()).apply()
+
+    var voice: String?
+        get() = prefs.getString("voice", null)
+        set(v) = prefs.edit().putString("voice", v).apply()
+
+    var accounts: List<MailAccount>
+        get() {
+            val arr = JSONArray(prefs.getString("accounts", "[]"))
+            return (0 until arr.length()).map { MailAccount.fromJson(arr.getJSONObject(it)) }
+        }
+        set(list) {
+            val arr = JSONArray(); list.forEach { arr.put(it.toJson()) }
+            prefs.edit().putString("accounts", arr.toString()).apply()
+        }
+
+    fun findAccount(name: String?): MailAccount? {
+        val all = accounts
+        if (all.isEmpty()) return null
+        if (name.isNullOrBlank()) return all.firstOrNull { it.isDefault } ?: all.first()
+        val n = name.lowercase()
+        return all.firstOrNull { it.label.lowercase() == n || it.email.lowercase() == n }
+            ?: all.firstOrNull { n in it.label.lowercase() || n in it.email.lowercase() || it.label.lowercase() in n }
+    }
+
+    // ----- what Star knows about him -----
+    var memory: List<String>
+        get() {
+            val raw = prefs.getString("memory", null) ?: return SEED
+            val arr = JSONArray(raw); return (0 until arr.length()).map { arr.getString(it) }
+        }
+        set(list) = prefs.edit().putString("memory", JSONArray(list).toString()).apply()
+
+    // ----- notes -----
+    private val notesFile get() = File(ctx.filesDir, "notes.json")
+
+    fun notes(): JSONObject = try { JSONObject(notesFile.readText()) } catch (e: Exception) { JSONObject() }
+
+    fun saveNotes(o: JSONObject) = notesFile.writeText(o.toString())
+
+    /** Finds a note by a loose name match ("smith" finds "Smith kitchen"). */
+    fun findNoteKey(title: String): String? {
+        val all = notes(); val t = title.trim().lowercase()
+        val keys = all.keys().asSequence().toList()
+        return keys.firstOrNull { it.lowercase() == t }
+            ?: keys.firstOrNull { t in it.lowercase() || it.lowercase() in t }
+    }
+}

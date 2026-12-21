@@ -22,6 +22,22 @@
   .mic svg { width:36px; height:36px; }
   [data-mode="listening"] .mic { box-shadow:0 0 0 3px #2ee6a6, 0 0 40px rgba(46,230,166,.6); }
   .hint { margin-top:10px; font-size:12px; opacity:.5; }
+  .panel { position:fixed; inset:0; z-index:10; background:rgba(5,5,7,.94); backdrop-filter:blur(6px); display:none; flex-direction:column; padding:calc(env(safe-area-inset-top) + 18px) 20px calc(env(safe-area-inset-bottom) + 18px); overflow:auto; user-select:text; }
+  .panel.on { display:flex; }
+  .panel h2 { font-size:22px; margin-bottom:12px; }
+  .panel h3 { font-size:13px; letter-spacing:.12em; text-transform:uppercase; opacity:.6; margin:22px 0 8px; }
+  .panel p { font-size:14px; line-height:1.45; opacity:.8; margin-bottom:8px; }
+  .panel input, .panel select { width:100%; font-size:16px; padding:12px; border-radius:10px; border:1px solid #33333d; background:#121218; color:#fff; margin-bottom:8px; user-select:text; }
+  .panel label { display:flex; gap:10px; align-items:center; font-size:15px; margin:4px 0 10px; }
+  .panel label input { width:22px; height:22px; margin:0; }
+  .btn { display:block; width:100%; min-height:48px; font-size:16px; font-weight:700; border-radius:12px; border:0; background:#26263a; color:#fff; margin-top:8px; }
+  .btn.main { background:#2ee6a6; color:#062018; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px; background:#121218; border-radius:10px; margin-bottom:8px; font-size:15px; }
+  .row small { display:block; opacity:.6; }
+  .row button { background:none; border:1px solid #44444f; color:#fff; border-radius:8px; padding:8px 10px; font-size:13px; flex:none; }
+  .status { min-height:20px; font-size:14px; color:#2ee6a6; margin-top:8px; }
+  #notePanel pre { white-space:pre-wrap; font:18px/1.6 system-ui, sans-serif; background:#121218; border-radius:12px; padding:16px; flex:1; overflow:auto; }
+  #notePanel pre .done { opacity:.5; }
 </style>
 </head>
 <body data-mode="idle">
@@ -32,8 +48,48 @@
   <div class="stage"><div class="head" id="head"><img class="bloom" id="bloom" src="face.webp" alt=""><canvas id="tf"></canvas></div></div>
   <div class="caption" id="caption">Tap the button and talk to me, Capitan.</div>
   <button class="mic" id="mic" aria-label="Talk to Star"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg></button>
-  <div class="hint">Long-press the button for settings</div>
+  <div class="hint">Long-press the button for settings and email</div>
 </main>
+<div class="panel" id="notePanel">
+  <h2 id="noteTitle">Note</h2>
+  <pre id="noteText"></pre>
+  <button class="btn" onclick="closePanel('notePanel')">Close</button>
+</div>
+<div class="panel" id="settings">
+  <h2>Star settings</h2>
+  <h3>Claude key</h3>
+  <p id="keyState"></p>
+  <input id="key" type="password" placeholder="Paste key (starts with sk-ant)" autocomplete="off">
+  <button class="btn" onclick="saveKey()">Save key</button>
+
+  <h3>Email accounts</h3>
+  <div id="accounts"></div>
+  <p>Add each email once and Star keeps them all connected. You need an <b>app password</b>, not your normal password. For Gmail: myaccount.google.com/apppasswords (2-step sign-in must be on).</p>
+  <select id="provider" onchange="document.getElementById('custom').style.display = this.value === 'other' ? 'block' : 'none'">
+    <option value="gmail">Gmail</option><option value="yahoo">Yahoo</option><option value="icloud">iCloud</option>
+    <option value="aol">AOL</option><option value="outlook">Outlook / Hotmail</option><option value="other">Other (enter servers)</option>
+  </select>
+  <input id="label" placeholder="Nickname, e.g. work or personal">
+  <input id="email" type="email" placeholder="Email address" autocomplete="off">
+  <input id="pass" type="password" placeholder="App password" autocomplete="off">
+  <div id="custom" style="display:none"><input id="imapHost" placeholder="IMAP server (port 993)"><input id="smtpHost" placeholder="SMTP server (port 465)"></div>
+  <label><input type="checkbox" id="isDefault"> Use this one unless I say otherwise</label>
+  <button class="btn main" onclick="addAccount()">Add email account</button>
+
+  <h3>Voice</h3>
+  <button class="btn" onclick="Android.chooseVoice()">Choose Star's voice</button>
+
+  <h3>What Star knows about you</h3>
+  <p>She adds to this herself as you talk. Tap Forget to remove something.</p>
+  <div id="memory"></div>
+
+  <h3>App</h3>
+  <button class="btn" onclick="Android.checkUpdates()">Check for updates</button>
+  <button class="btn" onclick="Android.newChat(); settingsStatus('Started a fresh conversation.')">Start a fresh conversation</button>
+  <p id="build" style="margin-top:10px"></p>
+  <div class="status" id="status"></div>
+  <button class="btn" onclick="closePanel('settings')">Done</button>
+</div>
 <script>
 {
 const FACE = 'face.webp';
@@ -49,9 +105,37 @@ window.wordPulse = () => { boost = 1; };
 
 // --- button ---
 const mic = $('mic'); let pressT = 0, longFired = false;
-mic.addEventListener('pointerdown', () => { longFired = false; pressT = setTimeout(() => { longFired = true; window.Android && Android.openSettings(); }, 650); });
+mic.addEventListener('pointerdown', () => { longFired = false; pressT = setTimeout(() => { longFired = true; window.openSettings(); }, 650); });
 mic.addEventListener('pointerup', () => { clearTimeout(pressT); if (!longFired) window.Android ? Android.onMic() : window.setMode(mode === 'talking' ? 'idle' : 'talking'); });
 mic.addEventListener('pointerleave', () => clearTimeout(pressT));
+
+// --- panels ---
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+window.closePanel = id => $(id).classList.remove('on');
+window.showNote = (title, text) => { $('noteTitle').textContent = title; $('noteText').textContent = text; $('notePanel').classList.add('on'); };
+window.settingsStatus = msg => { $('status').textContent = msg; };
+function render(){
+  if (!window.Android) return;
+  const s = JSON.parse(Android.getSettings());
+  $('keyState').textContent = s.hasKey ? 'Key saved. Paste a new one only to change it.' : 'No key yet. Get one at console.anthropic.com.';
+  $('accounts').innerHTML = s.accounts.length ? s.accounts.map(a => `<div class="row"><div>${esc(a.label)}${a.isDefault ? ' ★' : ''}<small>${esc(a.email)}</small></div><div>${a.isDefault ? '' : `<button data-def="${esc(a.email)}">Default</button> `}<button data-del="${esc(a.email)}">Remove</button></div></div>`).join('') : '<p>No email accounts yet.</p>';
+  $('memory').innerHTML = s.memory.map((m, i) => `<div class="row"><div>${esc(m)}</div><button data-forget="${i}">Forget</button></div>`).join('');
+  $('build').textContent = 'Build ' + s.build;
+}
+$('settings').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.del) { Android.removeAccount(b.dataset.del); render(); }
+  if (b.dataset.def) { Android.setDefault(b.dataset.def); render(); }
+  if (b.dataset.forget) { Android.forget(+b.dataset.forget); render(); }
+});
+window.openSettings = () => { $('status').textContent = ''; render(); $('settings').classList.add('on'); };
+window.saveKey = () => { const k = $('key').value.trim(); if (!k) return settingsStatus('Paste the key first.'); Android.saveKey(k); $('key').value = ''; settingsStatus('Key saved.'); render(); };
+window.addAccount = () => {
+  const r = Android.addAccount(JSON.stringify({ provider: $('provider').value, label: $('label').value, email: $('email').value, password: $('pass').value, imapHost: $('imapHost').value, smtpHost: $('smtpHost').value, isDefault: $('isDefault').checked }));
+  if (r) return settingsStatus(r);
+  ['label','email','pass','imapHost','smtpHost'].forEach(id => $(id).value = ''); $('isDefault').checked = false;
+  settingsStatus('Email account added.'); render();
+};
 
 // --- face (WebGL lip warp) ---
 function faceGL(canvas, src){

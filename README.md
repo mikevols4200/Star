@@ -5,15 +5,19 @@ A talking voice assistant for Android with an animated painted face.
 ## Getting it on your phone
 1. Open **Releases** on this repo's page (or go to `/releases/latest`) on your phone.
 2. Download **Star.apk** and open it. If asked, allow installs from your browser.
-3. Open Star, long-press the mic button, and paste your Claude key from console.anthropic.com.
-4. Tap the mic and talk.
+3. Open Star and allow the microphone, contacts and SMS permissions. If Android blocks SMS, go to Settings, Apps, Star, tap the three dots, and choose Allow restricted settings.
+4. Long-press the mic button, paste your Claude key from console.anthropic.com, and add your email accounts.
+5. Tap the mic and talk.
 
 Every change pushed to `main` builds a new Star.apk automatically. Installing it updates the app in place.
 
-## What it does so far
-- Listens when you tap the mic (Android speech recognition).
-- Answers using Claude, in short spoken replies.
-- Speaks with the phone's text-to-speech voice (pick one under settings, long-press the mic).
-- The face glows, the lips move and paint drifts off into the stars while it talks.
+## What it does
+- Tap the mic and talk. Star answers out loud using Claude, and her face glows and her lips move.
+- **Email:** checks, reads and sends email across several accounts at once (Gmail, Yahoo, iCloud, AOL, Outlook, or any IMAP server). Each account is added once in settings with an app password.
+- **Texts:** reads your texts and sends new ones. Always reads the message back and asks before sending.
+- **Contacts:** "email Dave" or "text Mom" uses your phone's contacts.
+- **Notes and job lists:** one note per job ("Smith kitchen"), add or remove materials by voice, and "pull up the Smith job" shows it on screen.
+- **Learns you:** remembers lasting things you tell her. You can see and remove what she knows in settings.
+- **Updates:** settings has a "Check for updates" button that downloads and installs the newest build.
 
-Coming next: alarms, texts and other phone actions.
+Long-press the mic for settings.
