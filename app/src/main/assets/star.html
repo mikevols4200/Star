@@ -57,10 +57,17 @@
 </div>
 <div class="panel" id="settings">
   <h2>Star settings</h2>
-  <h3>Claude key</h3>
+  <h3>Star's brain (free)</h3>
+  <p id="gemState"></p>
+  <p>Get a free key: on this phone go to <b>aistudio.google.com/apikey</b>, sign in with Google, tap <b>Create API key</b>, copy it, and paste it here.</p>
+  <input id="gkey" type="password" placeholder="Paste Google key (starts with AIza)" autocomplete="off">
+  <button class="btn main" onclick="saveGemini()">Save free key</button>
+  <p style="margin-top:10px">Bank, credit card and security-code emails and texts are never read by the brain. Star just tells you one arrived.</p>
+
+  <h3>Optional: Claude key (paid, more private)</h3>
   <p id="keyState"></p>
   <input id="key" type="password" placeholder="Paste key (starts with sk-ant)" autocomplete="off">
-  <button class="btn" onclick="saveKey()">Save key</button>
+  <button class="btn" onclick="saveKey()">Save Claude key</button>
 
   <h3>Email accounts</h3>
   <div id="accounts"></div>
@@ -117,7 +124,8 @@ window.settingsStatus = msg => { $('status').textContent = msg; };
 function render(){
   if (!window.Android) return;
   const s = JSON.parse(Android.getSettings());
-  $('keyState').textContent = s.hasKey ? 'Key saved. Paste a new one only to change it.' : 'No key yet. Get one at console.anthropic.com.';
+  $('gemState').textContent = s.hasGemini ? 'Free key saved. Star is using Google Gemini.' : 'No free key yet. Star needs this to think and talk back.';
+  $('keyState').textContent = s.hasKey ? (s.hasGemini ? 'Claude key saved, but the free key is being used. Clear the free key to use Claude.' : 'Claude key saved. Star is using Claude.') : 'Not needed. Only if you want the paid, more private brain.';
   $('accounts').innerHTML = s.accounts.length ? s.accounts.map(a => `<div class="row"><div>${esc(a.label)}${a.isDefault ? ' ★' : ''}<small>${esc(a.email)}</small></div><div>${a.isDefault ? '' : `<button data-def="${esc(a.email)}">Default</button> `}<button data-del="${esc(a.email)}">Remove</button></div></div>`).join('') : '<p>No email accounts yet.</p>';
   $('memory').innerHTML = s.memory.map((m, i) => `<div class="row"><div>${esc(m)}</div><button data-forget="${i}">Forget</button></div>`).join('');
   $('build').textContent = 'Build ' + s.build;
@@ -129,6 +137,7 @@ $('settings').addEventListener('click', e => {
   if (b.dataset.forget) { Android.forget(+b.dataset.forget); render(); }
 });
 window.openSettings = () => { $('status').textContent = ''; render(); $('settings').classList.add('on'); };
+window.saveGemini = () => { const k = $('gkey').value.trim(); if (!k) return settingsStatus('Paste the key first.'); Android.saveGeminiKey(k); $('gkey').value = ''; settingsStatus('Free key saved. Tap Done and talk to me.'); render(); };
 window.saveKey = () => { const k = $('key').value.trim(); if (!k) return settingsStatus('Paste the key first.'); Android.saveKey(k); $('key').value = ''; settingsStatus('Key saved.'); render(); };
 window.addAccount = () => {
   const r = Android.addAccount(JSON.stringify({ provider: $('provider').value, label: $('label').value, email: $('email').value, password: $('pass').value, imapHost: $('imapHost').value, smtpHost: $('smtpHost').value, isDefault: $('isDefault').checked }));

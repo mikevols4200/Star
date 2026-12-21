@@ -74,7 +74,7 @@ class MainActivity : Activity() {
         ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
 
-        if (store.apiKey.isBlank()) main.postDelayed({ js("window.openSettings && openSettings()") }, 900)
+        if (!brain.hasBrain()) main.postDelayed({ js("window.openSettings && openSettings()") }, 900)
     }
 
     override fun onDestroy() {
@@ -97,6 +97,7 @@ class MainActivity : Activity() {
             store.accounts.forEach { accounts.put(JSONObject().put("label", it.label).put("email", it.email).put("isDefault", it.isDefault)) }
             return JSONObject()
                 .put("hasKey", store.apiKey.isNotBlank())
+                .put("hasGemini", store.geminiKey.isNotBlank())
                 .put("accounts", accounts)
                 .put("memory", JSONArray(store.memory))
                 .put("build", build)
@@ -104,6 +105,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun saveKey(key: String) { store.apiKey = key }
+        @JavascriptInterface fun saveGeminiKey(key: String) { store.geminiKey = key; store.geminiModel = null }
 
         /** Returns "" if it worked, otherwise a message to show. */
         @JavascriptInterface fun addAccount(json: String): String {
@@ -208,16 +210,18 @@ class MainActivity : Activity() {
 
     // ---------- the brain ----------
     private fun ask(said: String) {
-        if (store.apiKey.isBlank()) { setMode("idle"); caption("I need my Claude key first. Long-press the button to open settings."); return }
+        if (!brain.hasBrain()) { setMode("idle"); caption("I need my free Gemini key first. Long-press the button to open settings."); return }
         busy = true
         setMode("thinking")
         thread {
-            val reply = try { brain.ask(said) } catch (e: Exception) { null }
+            var problem = ""
+            val reply = try { brain.ask(said) } catch (e: Exception) { problem = e.message.orEmpty(); null }
             main.post {
                 busy = false
                 if (reply == null) {
                     setMode("idle")
-                    caption("I couldn't reach my brain just now. Check the internet and the Claude key, then try again.")
+                    val why = if (problem.isNotBlank() && problem != "no answer") problem else "Check the internet and the key in settings, then try again."
+                    speak("I couldn't reach my brain just now. $why")
                 } else speak(reply)
             }
         }

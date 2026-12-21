@@ -134,6 +134,33 @@ class Tools(
         "That didn't work: ${e.message ?: e.javaClass.simpleName}"
     }
 
+    // ---------------- privacy ----------------
+    private val moneyWords = listOf(
+        "bank", "credit union", "federal credit", "chase", "wells fargo", "bank of america", "bofa", "capital one", "citi",
+        "discover", "american express", "amex", "synchrony", "barclays", "us bank", "u.s. bank", "pnc", "truist", "regions",
+        "td bank", "ally", "navy federal", "usaa", "sofi", "chime", "varo", "paypal", "venmo", "cash app", "cashapp", "zelle",
+        "credit card", "card ending", "account ending", "overdraft", "fraud alert", "credit karma", "experian", "equifax", "transunion",
+        "verification code", "security code", "one-time", "one time code", "passcode", "otp", "2fa", "login code", "sign-in code"
+    )
+
+    /** Words that only count when the sender is an automated one (alerts, no-reply, bank short codes). */
+    private val weakWords = listOf("statement", "balance", "payment due", "autopay", "deposit", "withdrawal", "transaction", "minimum payment")
+    private fun automated(sender: String?) = sender.orEmpty().lowercase().let { s ->
+        listOf("noreply", "no-reply", "donotreply", "do-not-reply", "alerts", "alert@", "notify", "notification").any { it in s } ||
+            s.filter { it.isDigit() }.length in 3..6 && s.none { it.isLetter() }
+    }
+
+    /** True for anything from a bank, card, payment app, or a security code. */
+    private fun isPrivate(vararg parts: String?): Boolean {
+        val s = parts.joinToString(" ") { it.orEmpty() }.lowercase()
+        if (moneyWords.any { it in s }) return true
+        if (parts.any { automated(it) } && weakWords.any { it in s }) return true
+        return Regex("\\b\\d{4,8}\\b.{0,20}(code|pin)|(code|pin).{0,20}\\b\\d{4,8}\\b").containsMatchIn(s)
+    }
+
+    /** Hides long numbers (account and card numbers) in anything that leaves the phone. */
+    private fun mask(s: String) = s.replace(Regex("(?:\\d[ -]?){8,}"), "[number hidden]")
+
     // ---------------- email ----------------
     private fun session(a: MailAccount): Session {
         val p = Properties().apply {
@@ -172,7 +199,9 @@ class Tools(
                     val uf = inbox as UIDFolder
                     for (m in recent) {
                         val from = (m.from?.firstOrNull() as? InternetAddress)?.let { it.personal ?: it.address } ?: "unknown"
-                        out.append("- id ${a.email}|${uf.getUID(m)} | from $from | ${m.subject ?: "(no subject)"} | ${m.sentDate?.let { fmt.format(it) } ?: ""}\n")
+                        val addr = (m.from?.firstOrNull() as? InternetAddress)?.address
+                        if (isPrivate(from, addr, m.subject)) out.append("- from $from: a bank, card or security email, kept private and not opened. He should read it himself.\n")
+                        else out.append("- id ${a.email}|${uf.getUID(m)} | from $from | ${mask(m.subject ?: "(no subject)")} | ${m.sentDate?.let { fmt.format(it) } ?: ""}\n")
                     }
                 }
                 inbox.close(false); st.close()
@@ -190,10 +219,11 @@ class Tools(
         val inbox = st.getFolder("INBOX"); inbox.open(Folder.READ_WRITE)
         val m = (inbox as UIDFolder).getMessageByUID(uidStr.toLong()) ?: run { st.close(); return "Couldn't find that email." }
         val from = (m.from?.firstOrNull() as? InternetAddress)?.let { "${it.personal ?: ""} <${it.address}>" } ?: "unknown"
-        val text = textOf(m).replace(Regex("\\s+"), " ").take(3000)
+        if (isPrivate(from, m.subject)) { inbox.close(false); st.close(); return "That one's from a bank, card or security sender, so it stays private. He should read it himself." }
+        val text = mask(textOf(m).replace(Regex("\\s+"), " ").take(3000))
         m.setFlag(Flags.Flag.SEEN, true)
         inbox.close(false); st.close()
-        return "From: $from\nSubject: ${m.subject}\n\n$text"
+        return "From: $from\nSubject: ${mask(m.subject ?: "")}\n\n$text"
     }
 
     private fun textOf(p: Part): String {
@@ -233,7 +263,11 @@ class Tools(
             while (c.moveToNext() && n < count) {
                 val addr = c.getString(0) ?: ""
                 if (numbers.isNotEmpty() && numbers.none { sameNumber(it, addr) }) continue
-                out.append("- from ${nameFor(addr) ?: addr} (${fmt.format(Date(c.getLong(2)))}${if (c.getInt(3) == 0) ", unread" else ""}): ${c.getString(1)}\n")
+                val who = nameFor(addr) ?: addr
+                val body = c.getString(1) ?: ""
+                val shortCode = addr.filter { it.isDigit() }.length in 3..6
+                if (isPrivate(who, addr, body) || (shortCode && isPrivate(body))) out.append("- from $who (${fmt.format(Date(c.getLong(2)))}): a bank, card or security-code text, kept private. He should read it himself.\n")
+                else out.append("- from $who (${fmt.format(Date(c.getLong(2)))}${if (c.getInt(3) == 0) ", unread" else ""}): ${mask(body)}\n")
                 n++
             }
         }
