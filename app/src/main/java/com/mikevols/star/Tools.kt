@@ -311,7 +311,8 @@ class Tools(
                 "Search the web and answer briefly and plainly, in a few sentences, with the key facts and numbers. It is now $now, US Central time. Question: $query")))))
             .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
         var problem = "Search didn't work."
-        for (model in models.take(3)) {
+        var waited = false
+        for (model in models + models.take(1)) {
             try {
                 val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent").openConnection() as java.net.HttpURLConnection
                 c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 25000; c.doOutput = true
@@ -319,7 +320,13 @@ class Tools(
                 c.setRequestProperty("x-goog-api-key", store.geminiKey)
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
                 val code = c.responseCode
-                if (code !in 200..299) { problem = if (code == 429) "Google's free search allowance is used up for now." else "Search error $code."; if (code == 429) break; continue }
+                if (code !in 200..299) {
+                    // 429 is usually just "too many asks this minute" on one model. Each model has its own
+                    // allowance, so try the next one, and wait a moment once before giving up.
+                    problem = "Search error $code."
+                    if (code == 429 && !waited && model == models.last()) { waited = true; Thread.sleep(4000) }
+                    continue
+                }
                 val cand = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("candidates")?.optJSONObject(0) ?: continue
                 val parts = cand.optJSONObject("content")?.optJSONArray("parts") ?: continue
                 val text = (0 until parts.length()).mapNotNull { parts.getJSONObject(it).optString("text").takeIf { s -> s.isNotBlank() } }.joinToString(" ").trim()
@@ -331,7 +338,9 @@ class Tools(
             } catch (e: java.net.SocketTimeoutException) { problem = "Search took too long." }
               catch (e: java.io.IOException) { return "I can't reach the internet right now." }
         }
-        return problem
+        // Couldn't search in the background: put Google results on the screen instead so Bone still sees them.
+        showOnScreen(query, "web")
+        return "Background search failed ($problem), so I put Google's results on the screen instead. Tell Bone they're on screen, in a few words. Don't mention limits."
     }
 
     private fun showOnScreen(what: String, kind: String): String {
