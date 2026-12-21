@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Star</title>
+<style>
+  * { box-sizing:border-box; margin:0; -webkit-tap-highlight-color:transparent; user-select:none; }
+  html, body { height:100%; background:#050507; color:#fff; font-family: system-ui, sans-serif; overflow:hidden; }
+  #fx { position:fixed; inset:0; width:100%; height:100%; }
+  main { position:relative; height:100%; display:flex; flex-direction:column; align-items:center; padding:calc(env(safe-area-inset-top) + 28px) 24px calc(env(safe-area-inset-bottom) + 28px); }
+  .name { font-weight:800; font-size:28px; letter-spacing:.35em; padding-left:.35em; }
+  .state { margin-top:4px; font-size:12px; font-weight:600; letter-spacing:.25em; text-transform:uppercase; opacity:.65; }
+  .stage { flex:1; width:100%; display:grid; place-items:center; min-height:0; }
+  .head { position:relative; width:min(78vw, 340px); aspect-ratio: 643/730; }
+  .head canvas, .bloom { position:absolute; inset:0; width:100%; height:100%; }
+  .bloom { object-fit:contain; filter: blur(18px) saturate(1.8) brightness(1.3); opacity:.4; }
+  .caption { min-height:84px; max-height:30vh; overflow:auto; text-align:center; font-size:18px; line-height:1.45; padding:0 6px; text-shadow:0 1px 4px #000; }
+  .caption.you { opacity:.7; font-style:italic; }
+  .mic { margin-top:18px; width:84px; height:84px; border-radius:50%; border:0; display:grid; place-items:center; color:#fff;
+         background: radial-gradient(circle at 30% 30%, #3a2a5e, #15121f); box-shadow:0 0 0 2px rgba(255,255,255,.25), 0 0 30px rgba(140,110,255,.35); }
+  .mic svg { width:36px; height:36px; }
+  [data-mode="listening"] .mic { box-shadow:0 0 0 3px #2ee6a6, 0 0 40px rgba(46,230,166,.6); }
+  .hint { margin-top:10px; font-size:12px; opacity:.5; }
+</style>
+</head>
+<body data-mode="idle">
+<canvas id="fx"></canvas>
+<main>
+  <div class="name">STAR</div>
+  <div class="state" id="state">Ready</div>
+  <div class="stage"><div class="head" id="head"><img class="bloom" id="bloom" src="face.webp" alt=""><canvas id="tf"></canvas></div></div>
+  <div class="caption" id="caption">Tap the button and talk to me, Capitan.</div>
+  <button class="mic" id="mic" aria-label="Talk to Star"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg></button>
+  <div class="hint">Long-press the button for settings</div>
+</main>
+<script>
+{
+const FACE = 'face.webp';
+const PAINT = ['#ff3d7f','#ff9f1c','#ffe14d','#2ee6a6','#2d9cff','#7b5cff','#ffffff'];
+const labels = { idle:'Ready', listening:'Listening…', thinking:'Thinking…', talking:'Speaking' };
+let mode = 'idle', open = 0, target = 0, t = 0, boost = 0, wide = 0, wideTarget = 0, wideT = 0, brow = 0, browTarget = 0, browT = 0;
+const $ = id => document.getElementById(id);
+
+// --- called from Android ---
+window.setMode = m => { mode = m; document.body.dataset.mode = m; $('state').textContent = labels[m] || m; };
+window.setCaption = (text, you) => { const c = $('caption'); c.textContent = text; c.classList.toggle('you', !!you); c.scrollTop = c.scrollHeight; };
+window.wordPulse = () => { boost = 1; };
+
+// --- button ---
+const mic = $('mic'); let pressT = 0, longFired = false;
+mic.addEventListener('pointerdown', () => { longFired = false; pressT = setTimeout(() => { longFired = true; window.Android && Android.openSettings(); }, 650); });
+mic.addEventListener('pointerup', () => { clearTimeout(pressT); if (!longFired) window.Android ? Android.onMic() : window.setMode(mode === 'talking' ? 'idle' : 'talking'); });
+mic.addEventListener('pointerleave', () => clearTimeout(pressT));
+
+// --- face (WebGL lip warp) ---
+function faceGL(canvas, src){
+  const r = canvas.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(r.width*dpr); canvas.height = Math.round(r.height*dpr);
+  const gl = canvas.getContext('webgl', { premultipliedAlpha:false, alpha:true }); if (!gl) return null;
+  const vs = 'attribute vec2 p; varying vec2 uv; void main(){ uv = vec2(p.x*.5+.5, .5-p.y*.5); gl_Position = vec4(p,0.,1.); }';
+  const fs = `precision mediump float; varying vec2 uv; uniform sampler2D tex; uniform float op, wd, br;
+  const vec2 C = vec2(.5117, .811); const float HW = .1166;
+  void main(){
+    float ly = C.y + (uv.x - C.x)*.083;
+    float ax = abs(uv.x - C.x);
+    float lens = 1. - smoothstep(.35, 1., ax/HW);
+    float band = 1. - smoothstep(.02, .085, abs(uv.y - (ly+.012)));
+    vec2 q = uv;
+    float sx = 1. + (wd*.09 - op*.05) * band * lens;
+    q.x = C.x + (uv.x - C.x) / sx;
+    float d = op*.022*lens*smoothstep(ly-.03, ly+.035, uv.y)*(1. - smoothstep(ly+.035, ly+.15, uv.y));
+    float u = op*.007*lens*(1. - smoothstep(.0, .05, abs(uv.y - (ly-.02))));
+    q.y = uv.y - d + u;
+    float bw = (1. - smoothstep(.0, .179, abs(uv.x - C.x))) * smoothstep(.334,.429,uv.y) * (1.-smoothstep(.429,.525,uv.y));
+    q.y += br*.011*bw;
+    gl_FragColor = texture2D(tex, clamp(q, 0., 1.));
+  }`;
+  const sh = (ty, s) => { const o = gl.createShader(ty); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+  const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(pr); gl.useProgram(pr);
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const tx = gl.createTexture(); let ready = false; const im = new Image();
+  im.onload = () => { gl.bindTexture(gl.TEXTURE_2D, tx); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); ready = true; };
+  im.src = src;
+  const uo = gl.getUniformLocation(pr,'op'), uw = gl.getUniformLocation(pr,'wd'), ub = gl.getUniformLocation(pr,'br');
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  return (o, w, bro) => { if (!ready) return; gl.viewport(0,0,canvas.width,canvas.height); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform1f(uo,o); gl.uniform1f(uw,w); gl.uniform1f(ub,bro); gl.drawArrays(gl.TRIANGLE_STRIP,0,4); };
+}
+let drawFace = null;
+const imgEl = new Image(); imgEl.onload = () => { drawFace = faceGL($('tf'), FACE); }; imgEl.src = FACE;
+
+// --- particles: swirling stardust + paint drifting off the top of the head ---
+const fx = $('fx'), ctx = fx.getContext('2d');
+let W = 0, H = 0, cx = 0, cy = 0;
+const rand = (a,b) => a + Math.random()*(b-a);
+function resize(){ const dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; fx.width = W*dpr; fx.height = H*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
+  const r = $('head').getBoundingClientRect(); cx = r.left + r.width/2; cy = r.top + r.height*.45; }
+addEventListener('resize', resize); resize();
+const make = () => { const a = rand(0, 6.283), r = rand(40, Math.max(W,H)*.6); return { x: cx + Math.cos(a)*r, y: cy + Math.sin(a)*r*1.1, vx:0, vy:0, sz: rand(.5,1.9), col: PAINT[(Math.random()*PAINT.length)|0] }; };
+const dots = Array.from({length:130}, make);
+let edge = [], trail = [];
+(function(){ const im = new Image(); im.onload = () => {
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im,0,0);
+  const d = x.getImageData(0,0,c.width,c.height).data, o = 20;
+  for (let y = 2; y < c.height*.5; y += 2) for (let X = 2; X < c.width-2; X += 2) {
+    const i = (y*c.width + X)*4;
+    if (d[i+3] > 120 && (d[i+3 - c.width*o] < 40 || d[i+3 - o] < 40 || d[i+3 + o] < 40)) { const j = ((y+6)*c.width + X)*4; edge.push([X/c.width, y/c.height, d[j], d[j+1], d[j+2]]); }
+  } }; im.src = FACE; })();
+
+function frame(now){
+  const talking = mode === 'talking';
+  if (talking) { if (now > t) { target = Math.random() < .22 ? 0 : .35 + Math.random()*.65; t = now + 70 + Math.random()*110; } target = Math.max(target, boost); boost *= .9; } else target = 0;
+  open += (target - open)*.2;
+  if (talking && now > wideT) { wideTarget = Math.random() < .35 ? .4 + Math.random()*.6 : 0; wideT = now + 120 + Math.random()*260; }
+  if (!talking) wideTarget = 0; wide += (wideTarget - wide)*.15;
+  if (talking && now > browT) { browTarget = Math.random() < .3 ? 1 : 0; browT = now + 400 + Math.random()*900; }
+  if (!talking) browTarget = mode === 'listening' ? .6 : 0; brow += (browTarget - brow)*.08;
+
+  ctx.clearRect(0,0,W,H);
+  const energy = talking ? .6 + open*2.2 : mode === 'listening' ? .5 : .25;
+  for (let i = 0; i < dots.length; i++) {
+    let d = dots[i]; const dx = d.x - cx, dy = d.y - cy, dist = Math.hypot(dx,dy) || 1, ux = dx/dist, uy = dy/dist;
+    const k = .004*energy; d.vx += -uy*k*6; d.vy += ux*k*6;
+    if (mode === 'listening') { d.vx -= ux*.03; d.vy -= uy*.03; }
+    d.vx *= .96; d.vy *= .96; d.x += d.vx; d.y += d.vy;
+    if (d.x < -10 || d.x > W+10 || d.y < -10 || d.y > H+10 || (mode === 'listening' && dist < 60)) { dots[i] = d = make(); }
+    ctx.globalAlpha = .75; ctx.fillStyle = d.col; ctx.beginPath(); ctx.arc(d.x, d.y, d.sz*(1 + (talking ? open*.6 : 0)), 0, 6.283); ctx.fill();
+  }
+  if (edge.length) {
+    const r = $('head').getBoundingClientRect(), rate = talking ? 4 + open*10 : mode === 'listening' ? 2 : 1.5;
+    for (let k = 0; k < rate; k++) { const q = edge[(Math.random()*edge.length)|0];
+      trail.push({ x: r.left + q[0]*r.width, y: r.top + q[1]*r.height, vx: (q[0]-.5)*.6 + rand(-.25,.25), vy: -rand(.3,.9), life: 1, dec: rand(.006,.014), r: rand(.6,1.9), c: `rgb(${q[2]},${q[3]},${q[4]})` }); }
+    const sp = talking ? 1 + open*1.5 : 1;
+    for (let k = trail.length - 1; k >= 0; k--) { const p = trail[k];
+      p.vx += Math.sin(now/700 + p.y/30)*.01; p.x += p.vx*sp; p.y += p.vy*sp; p.life -= p.dec;
+      if (p.life <= 0 || p.y < -10) { trail.splice(k,1); continue; }
+      ctx.globalAlpha = Math.min(1, p.life*1.3); ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(p.x, p.y, p.r*(.6 + p.life*.6), 0, 6.283); ctx.fill(); }
+    if (trail.length > 900) trail.splice(0, trail.length - 900);
+  }
+  ctx.globalAlpha = 1;
+
+  if (drawFace) drawFace(open, wide, brow);
+  const breathe = .5 + .5*Math.sin(now/1400), g = Math.min(1, .2 + breathe*.35 + open*.8);
+  $('bloom').style.opacity = g.toFixed(3); $('bloom').style.transform = `scale(${1.04 + breathe*.05 + open*.05})`;
+  $('tf').style.filter = `saturate(${1.05 + breathe*.3 + open*.3}) brightness(${1 + breathe*.12 + open*.1})`;
+  $('head').style.transform = `rotate(${Math.sin(now/1700)*1.2 + (talking ? Math.sin(now/430)*.8*open : 0)}deg) translateY(${Math.sin(now/1300)*1.5}px)`;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
