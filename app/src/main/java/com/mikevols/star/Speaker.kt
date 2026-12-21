@@ -60,7 +60,7 @@ class Speaker(private val ctx: Context, private val store: Store) {
     /** The older way, as a backup. */
     private fun tryGenerate(model: String, text: String, voice: String): ByteArray? {
         val body = JSONObject()
-            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Say this in a warm, relaxed, natural way: $text")))))
+            .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", text)))))
             .put("generationConfig", JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
