@@ -577,7 +577,7 @@ class Tools(
 
     private fun deleteNote(title: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: return "No note called '$title'."
-        all.remove(key); store.saveNotes(all); store.dropPhotos(key); return "Deleted '$key'."
+        all.remove(key); store.saveNotes(all); store.dropPhotos(key); return "Deleted the '$key' folder and everything in it from Star. The copies in his phone's Gallery are untouched."
     }
 
     // ---------------- helpers for building tool schemas ----------------
