@@ -42,7 +42,7 @@ class Tools(
     private val ctx: Context,
     private val store: Store,
     private val onShowNote: (title: String, text: String) -> Unit,
-    private val onTakePhoto: (purpose: String) -> Unit = {}
+    private val onTakePhoto: (purpose: String, note: String) -> Unit = { _, _ -> }
 ) {
 
     private val hidden = setOf("check_email", "read_email", "send_email")   // email turned off at Bone's request
@@ -107,8 +107,11 @@ class Tools(
         put(tool("show_on_screen", "Pop something up on Bone's screen when he wants to see it: pictures, a map or directions, videos, search results, or a web page.",
             props("what" to str("What to show, e.g. 'pictures of a 1969 Camaro', 'Home Depot near me', or a web address."),
                   "kind" to str("One of: images, map, directions, videos, web, page. Use 'page' only for a web address.")), "what", "kind"))
-        put(tool("take_photo", "Open the camera so Bone can snap a photo (a price tag, a part, a measurement, a receipt). You'll get the photo in his next message.",
-            props("purpose" to str("What the photo is for, e.g. 'price for the Smith job'.")), "purpose"))
+        put(tool("take_photo", "Open the camera so Bone can snap a photo (a price tag, a part, a measurement, a receipt, the job site). If he wants the picture kept in a job folder, give the folder name in 'note' and it's saved there automatically (the folder is made if needed). For pricing, leave 'note' empty and you'll get the photo in his next message.",
+            props("purpose" to str("What the photo is for, e.g. 'price for the Smith job'."),
+                  "note" to str("Job folder to save it in, e.g. 'Smith job'. Empty if he only wants it priced or looked at.")), "purpose"))
+        put(tool("add_photo_to_note", "Save the last photo Bone took into a job folder (made if needed). Use it when he says to put that picture in a job.",
+            props("title" to str("The job folder, e.g. 'Smith job'.")), "title"))
         put(tool("remember", "Save a lasting fact about Bone (likes, people in his life, how he works, his preferences) so you know it in future chats. Use it on your own whenever he tells you something worth keeping.",
             props("fact" to str("The fact, as one short sentence.")), "fact"))
         put(tool("forget", "Forget something you remembered about Bone, when he asks or it's no longer true.",
@@ -139,7 +142,12 @@ class Tools(
             "delete_event" -> deleteEvent(input.getString("title"), input.getString("date"))
             "remind_me" -> addEvent("Reminder: " + input.getString("what"), input.getString("when"), 15, "", 0).replace("Added", "Reminder set:")
             "web_search" -> webSearch(input.getString("query"))
-            "take_photo" -> { onTakePhoto(input.optString("purpose", "")); "The camera is open. Tell him to snap it; the photo comes in his next message." }
+            "take_photo" -> { val n = input.optString("note", ""); onTakePhoto(input.optString("purpose", ""), n)
+                if (n.isNotBlank()) "The camera is opening. The camera keeps reopening after each shot so he can take as many as he wants; every one goes into the '$n' folder in Star and his phone's Pictures/Star folder. He presses back on the camera when he's done. Tell him that in one short sentence."
+                else "The camera is open. Tell him to snap it; the photo comes in his next message." }
+            "add_photo_to_note" -> { val f = store.lastPhoto
+                if (f.isBlank() || !java.io.File(store.photoDir, f).exists()) "There's no photo to save yet."
+                else { val key = store.attachPhoto(input.getString("title"), f); showNote(key); "Saved the photo in the '$key' folder and opened it on screen." } }
             "show_on_screen" -> showOnScreen(input.getString("what"), input.optString("kind", "web"))
             "remember" -> { val f = input.getString("fact").trim(); store.memory = (store.memory + f).distinct().takeLast(150); "Remembered." }
             "forget" -> { val w = input.getString("fact").lowercase(); val before = store.memory
@@ -545,19 +553,22 @@ class Tools(
         return "Removed it. '$key' now reads:\n$updated"
     }
 
+    fun showNoteNow(title: String) { showNote(title) }
+
     private fun showNote(title: String): String {
         val key = store.findNoteKey(title) ?: return "No note called '$title'. Notes: ${store.notes().keys().asSequence().joinToString().ifBlank { "none yet" }}."
         val text = store.notes().getString(key); onShowNote(key, text)
-        return "Showing '$key' on screen:\n$text"
+        val n = store.photosFor(key).size
+        return "Showing '$key' on screen" + (if (n > 0) " with $n photo${if (n == 1) "" else "s"}" else "") + ":\n$text"
     }
 
     private fun listNotes(): String = store.notes().keys().asSequence().toList().let {
-        if (it.isEmpty()) "No notes yet." else "Notes: ${it.joinToString()}."
+        if (it.isEmpty()) "No notes yet." else "Notes: ${it.joinToString { k -> val n = store.photosFor(k).size; if (n > 0) "$k ($n photos)" else k }}."
     }
 
     private fun deleteNote(title: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: return "No note called '$title'."
-        all.remove(key); store.saveNotes(all); return "Deleted '$key'."
+        all.remove(key); store.saveNotes(all); store.dropPhotos(key); return "Deleted '$key'."
     }
 
     // ---------------- helpers for building tool schemas ----------------

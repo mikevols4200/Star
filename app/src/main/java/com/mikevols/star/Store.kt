@@ -133,6 +133,31 @@ class Store(private val ctx: Context) {
 
     fun saveNotes(o: JSONObject) = notesFile.writeText(o.toString())
 
+    // ----- photos kept in job folders -----
+    val photoDir: File get() = File(ctx.filesDir, "photos").apply { mkdirs() }
+    private val photosFile get() = File(ctx.filesDir, "photos.json")
+    fun notePhotos(): JSONObject = try { JSONObject(photosFile.readText()) } catch (e: Exception) { JSONObject() }
+    fun photosFor(key: String): List<File> = notePhotos().optJSONArray(key)?.let { a -> (0 until a.length()).map { File(photoDir, a.getString(it)) }.filter { it.exists() } }.orEmpty()
+    var lastPhoto: String
+        get() = try { File(ctx.filesDir, "lastphoto.txt").readText() } catch (e: Exception) { "" }
+        set(v) { File(ctx.filesDir, "lastphoto.txt").writeText(v) }
+
+    /** Puts a photo (file name inside photoDir) into a job folder, making the folder if it doesn't exist. Returns the folder name. */
+    fun attachPhoto(title: String, fileName: String): String {
+        val all = notes(); val key = findNoteKey(title) ?: title.trim()
+        if (!all.has(key)) { all.put(key, ""); saveNotes(all) }
+        val p = notePhotos(); val a = p.optJSONArray(key) ?: JSONArray()
+        var dup = false; for (i in 0 until a.length()) if (a.getString(i) == fileName) dup = true
+        if (!dup) a.put(fileName)
+        p.put(key, a); photosFile.writeText(p.toString())
+        return key
+    }
+
+    fun dropPhotos(key: String) {
+        val p = notePhotos(); p.optJSONArray(key)?.let { a -> for (i in 0 until a.length()) File(photoDir, a.getString(i)).delete() }
+        p.remove(key); photosFile.writeText(p.toString())
+    }
+
     /** Finds a note by a loose name match ("smith" finds "Smith kitchen"). */
     fun findNoteKey(title: String): String? {
         val all = notes(); val t = title.trim().lowercase()

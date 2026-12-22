@@ -42,6 +42,10 @@
   .status { min-height:20px; font-size:14px; color:#2ee6a6; margin-top:8px; white-space:pre-wrap; }
   #notePanel pre { white-space:pre-wrap; font:18px/1.6 system-ui, sans-serif; background:#121218; border-radius:12px; padding:16px; flex:1; overflow:auto; }
   #notePanel pre .done { opacity:.5; }
+  #notePics { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:10px 0; max-height:45vh; overflow:auto; }
+  #notePics img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; }
+  #bigPic { position:fixed; inset:0; background:#000; display:none; z-index:50; align-items:center; justify-content:center; }
+  #bigPic.on { display:flex; } #bigPic img { max-width:100%; max-height:100%; }
 </style>
 </head>
 <body data-mode="idle">
@@ -55,9 +59,11 @@
   <div class="caption" id="caption">Say "Hey Star" when you need me, Bone.</div>
   <div class="hint">Say "Hey Star" · tap her face to wake her · camera top left</div>
 </main>
+<div id="bigPic" onclick="this.classList.remove('on')"><img id="bigImg"></div>
 <div class="panel" id="notePanel">
   <h2 id="noteTitle">Note</h2>
   <pre id="noteText"></pre>
+  <div id="notePics"></div>
   <button class="btn" onclick="closePanel('notePanel')">Close</button>
 </div>
 <div class="panel" id="settings">
@@ -110,7 +116,9 @@ $('cam').addEventListener('click', () => { if (window.Android) Android.takePhoto
 // --- panels ---
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 window.closePanel = id => { $(id).classList.remove('on'); if (id === 'settings' && window.Android) Android.settingsShown(false); };
-window.showNote = (title, text) => { $('noteTitle').textContent = title; $('noteText').textContent = text; $('notePanel').classList.add('on'); };
+window.showNote = (title, text, pics) => { $('noteTitle').textContent = title; $('noteText').textContent = text || ''; $('noteText').style.display = text ? '' : 'none';
+  const box = $('notePics'); box.innerHTML = ''; (pics || []).forEach(u => { const im = document.createElement('img'); im.src = u; im.onclick = () => { $('bigImg').src = u; $('bigPic').classList.add('on'); }; box.appendChild(im); });
+  $('notePanel').classList.add('on'); };
 window.settingsStatus = msg => { $('status').textContent = msg; };
 function render(){
   if (!window.Android) return;

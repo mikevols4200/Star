@@ -49,9 +49,12 @@ class MainActivity : Activity() {
         window.navigationBarColor = 0xFF050507.toInt()
 
         store = Store(this)
-        val tools = Tools(this, store,
-            onShowNote = { title, text -> js("window.showNote && showNote(${JSONObject.quote(title)}, ${JSONObject.quote(text)})") },
-            onTakePhoto = { purpose -> main.postDelayed({ openCamera(purpose) }, 2500) })
+        tools = Tools(this, store,
+            onShowNote = { title, text ->
+                val pics = org.json.JSONArray(store.photosFor(title).map { android.net.Uri.fromFile(it).toString() })
+                js("window.showNote && showNote(${JSONObject.quote(title)}, ${JSONObject.quote(text)}, $pics)") },
+            onTakePhoto = { purpose, note -> if (note.isNotBlank()) { photoNote = note; photoNoteUntil = System.currentTimeMillis() + 30 * 60_000L }
+                main.postDelayed({ openCamera(purpose) }, 2500) })
         brain = Brain(store, tools)
 
         web = WebView(this)
@@ -503,7 +506,27 @@ class MainActivity : Activity() {
 
     // ---------- camera ----------
     private var photoFile: java.io.File? = null
+    private lateinit var tools: Tools
+    private var shotsThisRound = 0
     private var photoPurpose = ""
+    // While Bone is shooting pictures for a job, every photo (camera button too) goes in that job's folder for 30 minutes.
+    private var photoNote = ""
+    private var photoNoteUntil = 0L
+
+    /** Keeps a copy in the phone's Pictures/Star/<job> folder so it shows in Google Photos and the Files app too. */
+    private fun copyToGallery(jpeg: ByteArray, name: String, job: String) {
+        try {
+            val v = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (android.os.Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                    "Pictures/Star" + if (job.isNotBlank()) "/" + job.replace(Regex("[^A-Za-z0-9 _-]"), "") else "")
+            }
+            if (android.os.Build.VERSION.SDK_INT < 29) return
+            val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return
+            contentResolver.openOutputStream(uri)?.use { it.write(jpeg) }
+        } catch (e: Exception) {}
+    }
 
     private fun openCamera(purpose: String) {
         photoPurpose = purpose
@@ -521,24 +544,52 @@ class MainActivity : Activity() {
         if (requestCode != 77) return
         busy = false
         val f = photoFile
-        if (resultCode != RESULT_OK || f == null || !f.exists() || f.length() == 0L) { speak("No photo, no worries."); return }
+        val jobOn = photoNote.isNotBlank() && System.currentTimeMillis() < photoNoteUntil
+        if (resultCode != RESULT_OK || f == null || !f.exists() || f.length() == 0L) {
+            if (jobOn && shotsThisRound > 0) {
+                val key = store.findNoteKey(photoNote) ?: photoNote
+                val n = shotsThisRound; shotsThisRound = 0
+                tools.showNoteNow(key)
+                speak("Done. I put $n photo${if (n == 1) "" else "s"} in the $key folder.")
+            } else { shotsThisRound = 0; speak("No photo, no worries.") }
+            return
+        }
         busy = true
-        setMode("thinking"); caption("Looking at the photo…")
+        setMode("thinking")
         thread {
-            val jpeg = shrink(f)
+            val jpeg = shrink(f, 1600)
+            // Keep every photo inside Star.
+            val name = "star_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".jpg"
+            java.io.File(store.photoDir, name).writeBytes(jpeg)
+            store.lastPhoto = name
+            val job = if (photoNote.isNotBlank() && System.currentTimeMillis() < photoNoteUntil) photoNote else ""
+            copyToGallery(jpeg, name, job)
+            if (job.isNotBlank()) {
+                val key = store.attachPhoto(job, name)
+                photoNoteUntil = System.currentTimeMillis() + 30 * 60_000L
+                shotsThisRound++
+                main.post {
+                    busy = false
+                    // Keep shooting: the camera comes straight back. Press back on the camera when you're done.
+                    android.widget.Toast.makeText(this, "Saved to $key ($shotsThisRound). Press back when done.", android.widget.Toast.LENGTH_SHORT).show()
+                    openCamera(photoPurpose)
+                }
+                return@thread
+            }
             val ask = "Here's the photo I just took" + (if (photoPurpose.isNotBlank()) " ($photoPurpose)" else "") +
-                ". Tell me what you see that matters. If it's a price tag, read the item, size and price."
+                ". It's saved in Star as my last photo. Tell me what you see that matters. If it's a price tag, read the item, size and price. " +
+                "If I've been talking about a job, ask if I want it in that job's folder."
             var problem = ""
-            val reply = try { brain.ask(ask, jpeg) } catch (e: Exception) { problem = e.message.orEmpty(); null }
-            main.post { busy = false; speak(reply ?: "I couldn't read the photo. ${if (problem.isNotBlank() && problem != "no answer") problem else "Try again."}") }
+            val reply = try { brain.ask(ask, shrink(f, 1280)) } catch (e: Exception) { problem = e.message.orEmpty(); null }
+            main.post { busy = false; speak(reply ?: "I saved the photo, but couldn't read it. ${if (problem.isNotBlank() && problem != "no answer") problem else "Try again."}") }
         }
     }
 
     /** Phone photos are huge; shrink to about 1280 pixels so they send fast. */
-    private fun shrink(f: java.io.File): ByteArray {
+    private fun shrink(f: java.io.File, max: Int = 1280): ByteArray {
         val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeFile(f.absolutePath, o)
-        var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= 1280) s *= 2
+        var s = 1; while (maxOf(o.outWidth, o.outHeight) / (s * 2) >= max) s *= 2
         var bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
         val rot = try { when (androidx.exifinterface.media.ExifInterface(f.absolutePath).getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f } } catch (e: Exception) { 0f }
         if (rot != 0f) bmp = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { postRotate(rot) }, true)

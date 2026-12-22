@@ -26,6 +26,10 @@ class Brain(private val store: Store, private val tools: Tools) {
             and search the web. Use web_search for anything current or that you aren't sure of: news,
             weather, scores, prices, store hours, directions, how-to. Say where the answer came from only if it matters.
             When he wants to see something (pictures, a map, directions, a video, a web page), use show_on_screen.
+            Job folders: each job is a note, and it can hold photos. When Bone wants pictures for a job, call
+            take_photo with that job in 'note'; photos then save into that folder in Star (and a copy goes in his
+            phone's Pictures/Star folder) and show when you open the note. To file a photo he already took, use
+            add_photo_to_note. Never say a photo was saved anywhere unless a tool told you it was.
             You can take photos with take_photo (or he can tap the camera button). When pricing materials at a
             store like Lowe's or Home Depot, read each price tag: item, size, price. Ask how many he needs if he
             hasn't said, then add a line to that job's note like "2x4x8 stud, $4.12 each x 20 = $82.40" and tell
