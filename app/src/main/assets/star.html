@@ -46,6 +46,7 @@
   #notePics .pic { position:relative; } #notePics img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; display:block; }
   #notePics .num { position:absolute; top:4px; left:4px; min-width:24px; height:24px; border-radius:12px; background:rgba(0,0,0,.72); color:#fff; font:700 14px/24px system-ui; text-align:center; padding:0 6px; }
   #sendAll { display:none; margin-bottom:8px; }
+  #notePanel h3.sec { margin:12px 0 6px; font:700 13px system-ui; letter-spacing:.12em; text-transform:uppercase; color:#999; }
   #movePic { position:absolute; top:24px; left:0; right:0; display:flex; justify-content:center; gap:10px; }
   #movePic button { background:rgba(40,40,52,.85); color:#fff; border:1px solid #555; border-radius:20px; padding:10px 16px; font:600 15px system-ui; }
   #sendPic { position:absolute; bottom:28px; right:20px; background:#12263a; color:#b3d9ff; border:1px solid #2a4f7a; border-radius:24px; padding:12px 22px; font:600 16px system-ui; }
@@ -71,7 +72,9 @@
   <button id="sendPic" onclick="event.stopPropagation(); Android.sharePhotos($('noteTitle').textContent, String(bigNum)); closeBig();">Email (25%)</button></div>
 <div class="panel" id="notePanel">
   <h2 id="noteTitle">Note</h2>
+  <h3 class="sec">Notes</h3>
   <pre id="noteText"></pre>
+  <h3 class="sec" id="picsHead">Photos</h3>
   <div id="notePics"></div>
   <button class="btn" id="sendAll" onclick="Android.sharePhotos($('noteTitle').textContent, 'all')">Email all photos (25%)</button>
   <button class="btn" onclick="closePanel('notePanel')">Close</button>
@@ -126,7 +129,7 @@ $('cam').addEventListener('click', () => { if (window.Android) Android.takePhoto
 // --- panels ---
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 window.closePanel = id => { $(id).classList.remove('on'); if (id === 'settings' && window.Android) Android.settingsShown(false); };
-window.showNote = (title, text, pics) => { $('noteTitle').textContent = title; $('noteText').textContent = text || ''; $('noteText').style.display = text ? '' : 'none';
+window.showNote = (title, text, pics) => { $('noteTitle').textContent = title; $('noteText').textContent = text || 'No notes yet.'; $('noteText').style.opacity = text ? 1 : .5;
   const box = $('notePics'); box.innerHTML = ''; (pics || []).forEach((u, i) => {
     const d = document.createElement('div'); d.className = 'pic';
     const im = document.createElement('img'); const th = u.replace(/\/(star_[^\/]+)$/, '/thumb_$1'); im.src = th; im.onerror = () => { if (im.src !== u) im.src = u; };
@@ -134,6 +137,7 @@ window.showNote = (title, text, pics) => { $('noteTitle').textContent = title; $
     const n = document.createElement('div'); n.className = 'num'; n.textContent = i + 1;
     d.appendChild(im); d.appendChild(n); box.appendChild(d); });
   $('sendAll').style.display = (pics && pics.length) ? 'block' : 'none';
+  $('picsHead').textContent = (pics && pics.length) ? 'Photos (' + pics.length + ')' : 'Photos: none yet';
   $('notePanel').classList.add('on'); };
 // Delete takes two taps so a photo isn't lost by accident.
 let delArmed = false, bigNum = 1;

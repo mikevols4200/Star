@@ -123,8 +123,10 @@ class Tools(
             props("fact" to str("The fact, as one short sentence.")), "fact"))
         put(tool("forget", "Forget something you remembered about Bone, when he asks or it's no longer true.",
             props("fact" to str("Words from the fact to forget.")), "fact"))
-        put(tool("delete_note", "Delete a note. Only after Bone has confirmed.",
-            props("title" to str("Note name.")), "title"))
+        put(tool("clear_notes", "Erase the written notes in a job folder but KEEP its photos. Use this when he says delete/clear the notes. To remove only certain lines use remove_from_note.",
+            props("title" to str("The job folder.")), "title"))
+        put(tool("delete_note", "Delete a WHOLE job folder: its notes AND all its photos. Only when he clearly says to delete the whole folder or job. Never for 'delete the notes' (use clear_notes) or 'delete the pictures' (use delete_photos). The first call only asks; it does the delete on a later turn after he says yes.",
+            props("title" to str("The job folder.")), "title"))
     }
 
     fun run(name: String, input: JSONObject): String = try {
@@ -140,7 +142,14 @@ class Tools(
             "remove_from_note" -> removeFromNote(input.getString("title"), input.getString("line"))
             "show_note" -> showNote(input.getString("title"))
             "list_notes" -> listNotes()
-            "delete_note" -> deleteNote(input.getString("title"))
+            "clear_notes" -> { val all = store.notes(); val key = store.findNoteKey(input.getString("title"))
+                if (key == null) "No folder called '${input.getString("title")}'." else { all.put(key, ""); store.saveNotes(all); showNote(key)
+                    "Erased the notes in '$key'. Its ${store.photosFor(key).size} photos are untouched." } }
+            "delete_note" -> { val key = store.findNoteKey(input.getString("title"))
+                if (key == null) "No folder called '${input.getString("title")}'."
+                else if (pendingDelete == key && turn > pendingTurn) { pendingDelete = ""; deleteNote(key) }
+                else { pendingDelete = key; pendingTurn = turn
+                    "NOT deleted yet. Ask Bone: 'Delete the whole $key folder, notes and all ${store.photosFor(key).size} photos?' Only if he says yes, call delete_note again." } }
             "make_call" -> makeCall(input.getString("to"))
             "set_alarm" -> setAlarm(input.getInt("hour"), input.getInt("minute"), input.optString("label", ""), input.optString("days", ""))
             "set_timer" -> setTimer(input.getInt("minutes"), input.optString("label", ""))
@@ -574,6 +583,11 @@ class Tools(
     }
 
     fun showNoteNow(title: String) { showNote(title) }
+
+    // A whole-folder delete needs Bone's yes in a later turn. Brain bumps `turn` each time he speaks.
+    var turn = 0
+    private var pendingDelete = ""
+    private var pendingTurn = -1
 
     /** "1,2,5" / "1 2 and 5" / "last" / "all" -> those photos (numbers start at 1, as shown on screen). */
     private fun pickPhotos(pics: List<java.io.File>, which: String): List<java.io.File> {

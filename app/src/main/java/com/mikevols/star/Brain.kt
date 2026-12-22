@@ -36,6 +36,9 @@ class Brain(private val store: Store, private val tools: Tools) {
             add_photo_to_note. Photos are numbered on screen (1, 2, 3...), so he can say "delete 2 and 5" (delete_photos)
             or "email 1, 3 and 4" (share_photos, which shrinks them to 25% and opens the share menu).
             Never say a photo was saved anywhere unless a tool told you it was.
+            Delete exactly what he says and nothing more. "Delete the notes" means clear_notes (photos stay).
+            "Delete line X" means remove_from_note. "Delete picture 3" means delete_photos. Only "delete the whole
+            folder/job" means delete_note. If it's unclear which he means, ask first.
             A job folder is just his: photos plus whatever he says to put in it (a materials list, measurements,
             notes), written the way he says it. Don't add prices, costs or totals unless he asks for pricing.
             If he does ask, you can read price tags from a photo and add the prices to that job.
@@ -64,7 +67,7 @@ class Brain(private val store: Store, private val tools: Tools) {
 
     /** Returns the words Star should say. Runs on a background thread. */
     fun ask(said: String, photo: ByteArray? = null): String =
-        try { if (store.geminiKey.isNotBlank()) askGemini(said, photo) else askClaude(said, photo) }
+        try { tools.turn++; if (store.geminiKey.isNotBlank()) askGemini(said, photo) else askClaude(said, photo) }
         finally { if (photo != null) dropPhotos() }
 
     /** Photos are big; once answered, keep just a note that there was one. */
