@@ -111,7 +111,12 @@ class Tools(
             props("purpose" to str("What the photo is for, e.g. 'price for the Smith job'."),
                   "note" to str("Job folder to save it in, e.g. 'Smith job'. Empty if he only wants it priced or looked at.")), "purpose"))
         put(tool("delete_photos", "Delete photos from a job folder in Star. Confirm with Bone first unless it's just the last one.",
-            props("title" to str("The job folder."), "which" to str("'last' for the newest photo, or 'all'.")), "title", "which"))
+            props("title" to str("The job folder."), "which" to str("Photo numbers as shown on screen, e.g. '1,2,5', or 'last', or 'all'.")), "title", "which"))
+        put(tool("move_photo", "Reorder photos in a job folder. 'Put 6 between 4 and 5' means from 6 to position 5. 'Make 3 first' means from 3 to 1.",
+            props("title" to str("The job folder."), "from" to JSONObject().put("type", "integer").put("description", "The photo's current number."),
+                  "to" to JSONObject().put("type", "integer").put("description", "The number it should become.")), "title", "from", "to"))
+        put(tool("share_photos", "Shrink photos from a job folder to 25% size (small enough to email) and open the share menu so Bone can pick his email app. Use when he wants to email or send job pictures.",
+            props("title" to str("The job folder."), "which" to str("Photo numbers as shown on screen, e.g. '1,3,4', or 'all'. Default 'all'.")), "title"))
         put(tool("add_photo_to_note", "Save the last photo Bone took into a job folder (made if needed). Use it when he says to put that picture in a job.",
             props("title" to str("The job folder, e.g. 'Smith job'.")), "title"))
         put(tool("remember", "Save a lasting fact about Bone (likes, people in his life, how he works, his preferences) so you know it in future chats. Use it on your own whenever he tells you something worth keeping.",
@@ -151,9 +156,15 @@ class Tools(
                 if (key == null) "No folder called '${input.getString("title")}'." else {
                     val pics = store.photosFor(key)
                     if (pics.isEmpty()) "There are no photos in '$key'." else {
-                        val gone = if (input.optString("which") == "all") pics else listOf(pics.last())
+                        val gone = pickPhotos(pics, input.optString("which", "last"))
+                        if (gone.isEmpty()) return "Those numbers don't match. '$key' has photos 1 to ${pics.size}."
                         gone.forEach { store.removePhoto(key, it.name) }; showNote(key)
                         "Deleted ${gone.size} photo${if (gone.size == 1) "" else "s"} from '$key'. (Copies in his phone's Gallery stay until he deletes them there.)" } } }
+            "move_photo" -> { val key = store.findNoteKey(input.getString("title"))
+                if (key == null) "No folder called '${input.getString("title")}'."
+                else if (store.movePhoto(key, input.getInt("from"), input.getInt("to"))) { showNote(key); "Moved photo ${input.getInt("from")} to spot ${input.getInt("to")} in '$key'. The numbers on screen are updated." }
+                else "'$key' only has photos 1 to ${store.photosFor(key).size}." }
+            "share_photos" -> sharePhotos(input.getString("title"), input.optString("which", "all"))
             "add_photo_to_note" -> { val f = store.lastPhoto
                 if (f.isBlank() || !java.io.File(store.photoDir, f).exists()) "There's no photo to save yet."
                 else { val key = store.attachPhoto(input.getString("title"), f); showNote(key); "Saved the photo in the '$key' folder and opened it on screen." } }
@@ -563,6 +574,42 @@ class Tools(
     }
 
     fun showNoteNow(title: String) { showNote(title) }
+
+    /** "1,2,5" / "1 2 and 5" / "last" / "all" -> those photos (numbers start at 1, as shown on screen). */
+    private fun pickPhotos(pics: List<java.io.File>, which: String): List<java.io.File> {
+        val w = which.lowercase().trim()
+        if (w.isBlank() || w == "all" || w == "every") return pics
+        if (w == "last" || w == "newest") return listOfNotNull(pics.lastOrNull())
+        if (w == "first") return listOfNotNull(pics.firstOrNull())
+        val nums = Regex("\\d+").findAll(w).map { it.value.toInt() }.toSet()
+        return pics.filterIndexed { i, _ -> (i + 1) in nums }
+    }
+
+    /** Makes 25%-size copies (a quarter of the width and height) and opens Android's share menu for email. */
+    fun sharePhotos(title: String, which: String): String {
+        val key = store.findNoteKey(title) ?: return "No folder called '$title'."
+        val pics = pickPhotos(store.photosFor(key), which)
+        if (pics.isEmpty()) return "No photos to send from '$key'."
+        val dir = java.io.File(ctx.cacheDir, "share").apply { deleteRecursively(); mkdirs() }
+        val uris = ArrayList<Uri>()
+        pics.forEachIndexed { i, f ->
+            try {
+                var bmp = android.graphics.BitmapFactory.decodeFile(f.absolutePath, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }) ?: return@forEachIndexed
+                val rot = try { when (androidx.exifinterface.media.ExifInterface(f.absolutePath).getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f } } catch (e: Exception) { 0f }
+                if (rot != 0f) bmp = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { postRotate(rot) }, true)
+                val out = java.io.File(dir, "${key.replace(Regex("[^A-Za-z0-9]+"), "_")}_${i + 1}.jpg")
+                out.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+                uris += androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", out)
+            } catch (e: Exception) {}
+        }
+        if (uris.isEmpty()) return "I couldn't shrink those photos."
+        val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
+            .putExtra(Intent.EXTRA_SUBJECT, key).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (uris.size == 1) send.putExtra(Intent.EXTRA_STREAM, uris[0]) else send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        send.clipData = android.content.ClipData.newUri(ctx.contentResolver, "photos", uris[0]).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
+        ctx.startActivity(Intent.createChooser(send, "Send ${uris.size} photo${if (uris.size == 1) "" else "s"}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        return "Shrunk ${uris.size} photo${if (uris.size == 1) "" else "s"} to 25% and opened the share menu. He picks his email app from there."
+    }
 
     private fun showNote(title: String): String {
         val key = store.findNoteKey(title) ?: return "No note called '$title'. Notes: ${store.notes().keys().asSequence().joinToString().ifBlank { "none yet" }}."

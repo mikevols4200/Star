@@ -43,9 +43,14 @@
   #notePanel pre { white-space:pre-wrap; font:18px/1.6 system-ui, sans-serif; background:#121218; border-radius:12px; padding:16px; flex:1; overflow:auto; }
   #notePanel pre .done { opacity:.5; }
   #notePics { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:10px 0; max-height:45vh; overflow:auto; }
-  #notePics img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; }
+  #notePics .pic { position:relative; } #notePics img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; display:block; }
+  #notePics .num { position:absolute; top:4px; left:4px; min-width:24px; height:24px; border-radius:12px; background:rgba(0,0,0,.72); color:#fff; font:700 14px/24px system-ui; text-align:center; padding:0 6px; }
+  #sendAll { display:none; margin-bottom:8px; }
+  #movePic { position:absolute; top:24px; left:0; right:0; display:flex; justify-content:center; gap:10px; }
+  #movePic button { background:rgba(40,40,52,.85); color:#fff; border:1px solid #555; border-radius:20px; padding:10px 16px; font:600 15px system-ui; }
+  #sendPic { position:absolute; bottom:28px; right:20px; background:#12263a; color:#b3d9ff; border:1px solid #2a4f7a; border-radius:24px; padding:12px 22px; font:600 16px system-ui; }
   #bigPic { position:fixed; inset:0; background:#000; display:none; z-index:50; align-items:center; justify-content:center; }
-  #delPic { position:absolute; bottom:28px; left:50%; transform:translateX(-50%); background:#3a1216; color:#ffb3b8; border:1px solid #7a2a30; border-radius:24px; padding:12px 26px; font:600 16px system-ui; }
+  #delPic { position:absolute; bottom:28px; left:20px; background:#3a1216; color:#ffb3b8; border:1px solid #7a2a30; border-radius:24px; padding:12px 26px; font:600 16px system-ui; }
   #bigPic.on { display:flex; } #bigPic img { max-width:100%; max-height:100%; }
 </style>
 </head>
@@ -61,11 +66,14 @@
   <div class="hint">Say "Hey Star" · tap her face to wake her · camera top left</div>
 </main>
 <div id="bigPic" onclick="if (event.target === this || event.target.id === 'bigImg') closeBig()"><img id="bigImg">
-  <button id="delPic" onclick="delPic(event)">Delete photo</button></div>
+  <button id="delPic" onclick="delPic(event)">Delete photo</button>
+  <div id="movePic"><button onclick="movePic(event,-1)">◀ Move earlier</button><button onclick="movePic(event,1)">Move later ▶</button></div>
+  <button id="sendPic" onclick="event.stopPropagation(); Android.sharePhotos($('noteTitle').textContent, String(bigNum)); closeBig();">Email (25%)</button></div>
 <div class="panel" id="notePanel">
   <h2 id="noteTitle">Note</h2>
   <pre id="noteText"></pre>
   <div id="notePics"></div>
+  <button class="btn" id="sendAll" onclick="Android.sharePhotos($('noteTitle').textContent, 'all')">Email all photos (25%)</button>
   <button class="btn" onclick="closePanel('notePanel')">Close</button>
 </div>
 <div class="panel" id="settings">
@@ -119,11 +127,19 @@ $('cam').addEventListener('click', () => { if (window.Android) Android.takePhoto
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 window.closePanel = id => { $(id).classList.remove('on'); if (id === 'settings' && window.Android) Android.settingsShown(false); };
 window.showNote = (title, text, pics) => { $('noteTitle').textContent = title; $('noteText').textContent = text || ''; $('noteText').style.display = text ? '' : 'none';
-  const box = $('notePics'); box.innerHTML = ''; (pics || []).forEach(u => { const im = document.createElement('img'); im.src = u; im.onclick = () => { $('bigImg').src = u; resetDel(); $('bigPic').classList.add('on'); }; box.appendChild(im); });
+  const box = $('notePics'); box.innerHTML = ''; (pics || []).forEach((u, i) => {
+    const d = document.createElement('div'); d.className = 'pic';
+    const im = document.createElement('img'); const th = u.replace(/\/(star_[^\/]+)$/, '/thumb_$1'); im.src = th; im.onerror = () => { if (im.src !== u) im.src = u; };
+    im.onclick = () => { bigNum = i + 1; $('bigImg').src = u; resetDel(); $('bigPic').classList.add('on'); };
+    const n = document.createElement('div'); n.className = 'num'; n.textContent = i + 1;
+    d.appendChild(im); d.appendChild(n); box.appendChild(d); });
+  $('sendAll').style.display = (pics && pics.length) ? 'block' : 'none';
   $('notePanel').classList.add('on'); };
 // Delete takes two taps so a photo isn't lost by accident.
-let delArmed = false;
+let delArmed = false, bigNum = 1;
 function resetDel(){ delArmed = false; $('delPic').textContent = 'Delete photo'; }
+function movePic(e, dir){ e.stopPropagation(); const to = bigNum + dir; const total = $('notePics').children.length;
+  if (to < 1 || to > total) return; Android.movePhoto($('noteTitle').textContent, bigNum, to); bigNum = to; }
 function closeBig(){ $('bigPic').classList.remove('on'); resetDel(); }
 function delPic(e){ e.stopPropagation();
   if (!delArmed) { delArmed = true; $('delPic').textContent = 'Tap again to delete'; setTimeout(resetDel, 3000); return; }

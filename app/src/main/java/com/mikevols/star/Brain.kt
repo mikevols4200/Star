@@ -33,7 +33,9 @@ class Brain(private val store: Store, private val tools: Tools) {
             Job folders: each job is a note, and it can hold photos. When Bone wants pictures for a job, call
             take_photo with that job in 'note'; photos then save into that folder in Star (and a copy goes in his
             phone's Pictures/Star folder) and show when you open the note. To file a photo he already took, use
-            add_photo_to_note. Never say a photo was saved anywhere unless a tool told you it was.
+            add_photo_to_note. Photos are numbered on screen (1, 2, 3...), so he can say "delete 2 and 5" (delete_photos)
+            or "email 1, 3 and 4" (share_photos, which shrinks them to 25% and opens the share menu).
+            Never say a photo was saved anywhere unless a tool told you it was.
             A job folder is just his: photos plus whatever he says to put in it (a materials list, measurements,
             notes), written the way he says it. Don't add prices, costs or totals unless he asks for pricing.
             If he does ask, you can read price tags from a photo and add the prices to that job.

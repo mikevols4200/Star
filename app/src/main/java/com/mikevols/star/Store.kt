@@ -174,11 +174,21 @@ class Store(private val ctx: Context) {
         val keep = JSONArray(); var found = false
         for (i in 0 until a.length()) if (a.getString(i) == fileName) found = true else keep.put(a.getString(i))
         if (!found) return false
-        p.put(key, keep); photosFile.writeText(p.toString()); File(photoDir, fileName).delete(); return true
+        p.put(key, keep); photosFile.writeText(p.toString()); File(photoDir, fileName).delete(); File(photoDir, "thumb_$fileName").delete(); return true
+    }
+
+    /** Moves photo number `from` so it ends up at position `to` (both start at 1). */
+    fun movePhoto(key: String, from: Int, to: Int): Boolean {
+        val p = notePhotos(); val a = p.optJSONArray(key) ?: return false
+        val list = (0 until a.length()).map { a.getString(it) }.toMutableList()
+        if (from !in 1..list.size) return false
+        val item = list.removeAt(from - 1)
+        list.add((to - 1).coerceIn(0, list.size), item)
+        p.put(key, JSONArray(list)); photosFile.writeText(p.toString()); return true
     }
 
     fun dropPhotos(key: String) {
-        val p = notePhotos(); p.optJSONArray(key)?.let { a -> for (i in 0 until a.length()) File(photoDir, a.getString(i)).delete() }
+        val p = notePhotos(); p.optJSONArray(key)?.let { a -> for (i in 0 until a.length()) { File(photoDir, a.getString(i)).delete(); File(photoDir, "thumb_" + a.getString(i)).delete() } }
         p.remove(key); photosFile.writeText(p.toString())
     }
 

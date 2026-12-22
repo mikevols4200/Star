@@ -100,6 +100,11 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface fun onMic() = main.post { micPressed() }
         @JavascriptInterface fun takePhoto() = main.post { openCamera("") }
+        @JavascriptInterface fun movePhoto(title: String, from: Int, to: Int) = main.post {
+            val key = store.findNoteKey(title) ?: title
+            if (store.movePhoto(key, from, to)) tools.showNoteNow(key)
+        }
+        @JavascriptInterface fun sharePhotos(title: String, which: String) = main.post { tools.sharePhotos(title, which) }
         @JavascriptInterface fun deletePhoto(title: String, url: String) = main.post {
             val key = store.findNoteKey(title) ?: title
             store.removePhoto(key, android.net.Uri.parse(url).lastPathSegment ?: "")
@@ -562,10 +567,11 @@ class MainActivity : Activity() {
         busy = true
         setMode("thinking")
         thread {
-            val jpeg = shrink(f, 1600)
-            // Keep every photo inside Star.
+            // Keep the full-quality photo inside Star, plus a small thumbnail for the folder view.
+            val jpeg = f.readBytes()
             val name = "star_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".jpg"
             java.io.File(store.photoDir, name).writeBytes(jpeg)
+            try { java.io.File(store.photoDir, "thumb_$name").writeBytes(shrink(f, 400)) } catch (e: Exception) {}
             store.lastPhoto = name
             val job = if (photoNote.isNotBlank() && System.currentTimeMillis() < photoNoteUntil) photoNote else ""
             copyToGallery(jpeg, name, job)
