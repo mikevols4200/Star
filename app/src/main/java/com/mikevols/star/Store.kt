@@ -129,7 +129,22 @@ class Store(private val ctx: Context) {
     // ----- notes -----
     private val notesFile get() = File(ctx.filesDir, "notes.json")
 
-    fun notes(): JSONObject = try { JSONObject(notesFile.readText()) } catch (e: Exception) { JSONObject() }
+    fun notes(): JSONObject {
+        val o = try { JSONObject(notesFile.readText()) } catch (e: Exception) { JSONObject() }
+        // One-time cleanup Bone asked for: take the prices and totals out of the job folders, keep the items.
+        val flag = File(ctx.filesDir, "prices_removed")
+        if (!flag.exists()) {
+            val priced = Regex("""^(.*?),?\s*\$[\d.,]+\s*(each|ea)?\s*[x×]\s*(\d+)\s*=\s*\$[\d.,]+\s*$""", RegexOption.IGNORE_CASE)
+            for (k in o.keys().asSequence().toList()) {
+                val lines = o.getString(k).lines().filterNot { it.trim().matches(Regex("""(?i)^(running\s+)?total:?\s*\$.*""")) }
+                    .map { l -> priced.find(l.trim())?.let { "${it.groupValues[1].trim()} x ${it.groupValues[3]}" } ?: l }
+                o.put(k, lines.joinToString("\n").trim())
+            }
+            try { notesFile.writeText(o.toString()) } catch (e: Exception) {}
+            flag.writeText("1")
+        }
+        return o
+    }
 
     fun saveNotes(o: JSONObject) = notesFile.writeText(o.toString())
 

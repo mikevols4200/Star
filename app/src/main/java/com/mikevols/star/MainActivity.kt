@@ -577,7 +577,7 @@ class MainActivity : Activity() {
                 return@thread
             }
             val ask = "Here's the photo I just took" + (if (photoPurpose.isNotBlank()) " ($photoPurpose)" else "") +
-                ". It's saved in Star as my last photo. Tell me what you see that matters. If it's a price tag, read the item, size and price. " +
+                ". It's saved in Star as my last photo. Say in a few words what it is. Only read prices if I asked for pricing. " +
                 "If I've been talking about a job, ask if I want it in that job's folder."
             var problem = ""
             val reply = try { brain.ask(ask, shrink(f, 1280)) } catch (e: Exception) { problem = e.message.orEmpty(); null }

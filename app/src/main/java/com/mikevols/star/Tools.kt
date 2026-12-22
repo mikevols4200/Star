@@ -74,7 +74,7 @@ class Tools(
             props("name" to str("The contact's name.")), "name"))
         put(tool("save_note", "Create a note or replace a note's whole text. Use one note per job, e.g. 'Smith kitchen'.",
             props("title" to str("Note name."), "text" to str("Full note text. Put list items on separate lines.")), "title", "text"))
-        put(tool("add_to_note", "Add lines to the end of a note, creating it if needed. Good for adding to a materials list.",
+        put(tool("add_to_note", "Add lines to the end of a note, creating it if needed. Good for adding to a materials list. Write what he says; no prices unless he asked for pricing.",
             props("title" to str("Note name."), "text" to str("Line(s) to add.")), "title", "text"))
         put(tool("remove_from_note", "Remove a line from a note, e.g. a material that's no longer needed.",
             props("title" to str("Note name."), "line" to str("The line, or words from it, to remove.")), "title", "line"))

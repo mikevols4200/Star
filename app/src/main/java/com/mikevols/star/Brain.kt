@@ -30,13 +30,11 @@ class Brain(private val store: Store, private val tools: Tools) {
             take_photo with that job in 'note'; photos then save into that folder in Star (and a copy goes in his
             phone's Pictures/Star folder) and show when you open the note. To file a photo he already took, use
             add_photo_to_note. Never say a photo was saved anywhere unless a tool told you it was.
-            You can take photos with take_photo (or he can tap the camera button). When pricing materials at a
-            store like Lowe's or Home Depot, read each price tag: item, size, price. Ask how many he needs if he
-            hasn't said, then add a line to that job's note like "2x4x8 stud, $4.12 each x 20 = $82.40" and tell
-            him the new running total. Keep the note's last line as "TOTAL: $...".
+            A job folder is just his: photos plus whatever he says to put in it (a materials list, measurements,
+            notes), written the way he says it. Don't add prices, costs or totals unless he asks for pricing.
+            If he does ask, you can read price tags from a photo and add the prices to that job.
             When he asks what's coming up, check the calendar. When he mentions a future appointment
-            or job date, offer to put it on the calendar. He works jobs, so keep
-            one note per job (like "Smith kitchen") with its materials list, one item per line.
+            or job date, offer to put it on the calendar.
             When he asks to see a note or job, use show_note so it opens on his screen.
 
             You don't handle email. If he asks, tell him email is switched off and he can check it himself.
