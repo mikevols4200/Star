@@ -518,24 +518,34 @@ class MainActivity : Activity() {
     private var photoFile: java.io.File? = null
     private lateinit var tools: Tools
     private var shotsThisRound = 0
+    private var roundGalleryOk = true
     private var photoPurpose = ""
     // While Bone is shooting pictures for a job, every photo (camera button too) goes in that job's folder for 30 minutes.
     private var photoNote = ""
     private var photoNoteUntil = 0L
 
     /** Keeps a copy in the phone's Pictures/Star/<job> folder so it shows in Google Photos and the Files app too. */
-    private fun copyToGallery(jpeg: ByteArray, name: String, job: String) {
-        try {
+    private var galleryProblem = ""
+    private fun copyToGallery(jpeg: ByteArray, name: String, job: String): Boolean {
+        val folder = "Pictures/Star" + if (job.isNotBlank()) "/" + job.replace(Regex("[^A-Za-z0-9 _-]"), "").trim() else ""
+        return try {
+            val r = contentResolver
             val v = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
                 put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                if (android.os.Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,
-                    "Pictures/Star" + if (job.isNotBlank()) "/" + job.replace(Regex("[^A-Za-z0-9 _-]"), "") else "")
+                put(android.provider.MediaStore.Images.Media.DATE_TAKEN, System.currentTimeMillis())
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, folder)
+                    put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                }
             }
-            if (android.os.Build.VERSION.SDK_INT < 29) return
-            val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return
-            contentResolver.openOutputStream(uri)?.use { it.write(jpeg) }
-        } catch (e: Exception) {}
+            val coll = if (android.os.Build.VERSION.SDK_INT >= 29) android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                       else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val uri = r.insert(coll, v) ?: run { galleryProblem = "the phone refused the new picture"; return false }
+            r.openOutputStream(uri)?.use { it.write(jpeg) } ?: run { galleryProblem = "couldn't write the picture"; return false }
+            if (android.os.Build.VERSION.SDK_INT >= 29) r.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            galleryProblem = ""; true
+        } catch (e: Exception) { galleryProblem = e.javaClass.simpleName + ": " + (e.message ?: ""); false }
     }
 
     private fun openCamera(purpose: String) {
@@ -560,7 +570,9 @@ class MainActivity : Activity() {
                 val key = store.findNoteKey(photoNote) ?: photoNote
                 val n = shotsThisRound; shotsThisRound = 0
                 tools.showNoteNow(key)
-                speak("Done. I put $n photo${if (n == 1) "" else "s"} in the $key folder.")
+                val g = if (roundGalleryOk) " Copies are in your Gallery, in the Star folder." else " But the Gallery copy didn't work: $galleryProblem. They're still safe in Star."
+                roundGalleryOk = true
+                speak("Done. I put $n photo${if (n == 1) "" else "s"} in the $key folder.$g")
             } else { shotsThisRound = 0; speak("No photo, no worries.") }
             return
         }
@@ -574,7 +586,9 @@ class MainActivity : Activity() {
             try { java.io.File(store.photoDir, "thumb_$name").writeBytes(shrink(f, 400)) } catch (e: Exception) {}
             store.lastPhoto = name
             val job = if (photoNote.isNotBlank() && System.currentTimeMillis() < photoNoteUntil) photoNote else ""
-            copyToGallery(jpeg, name, job)
+            val inGallery = copyToGallery(jpeg, name, job)
+            if (!inGallery) voiceProblem = "Gallery copy failed: $galleryProblem"
+            roundGalleryOk = roundGalleryOk && inGallery
             if (job.isNotBlank()) {
                 val key = store.attachPhoto(job, name)
                 photoNoteUntil = System.currentTimeMillis() + 30 * 60_000L
