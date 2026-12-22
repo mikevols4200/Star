@@ -112,7 +112,7 @@ class Tools(
                   "note" to str("Job folder to save it in, e.g. 'Smith job'. Empty if he only wants it priced or looked at.")), "purpose"))
         put(tool("delete_photos", "Delete photos from a job folder in Star. Confirm with Bone first unless it's just the last one.",
             props("title" to str("The job folder."), "which" to str("Photo numbers as shown on screen, e.g. '1,2,5', or 'last', or 'all'.")), "title", "which"))
-        put(tool("move_photo", "Reorder photos in a job folder. 'Put 6 between 4 and 5' means from 6 to position 5. 'Make 3 first' means from 3 to 1.",
+        put(tool("move_photo", "Reorder photos in a job folder. 'Put 6 between 4 and 5' or 'put 6 after 4' means from 6 to 5. 'Put 2 after 4' means from 2 to 4 (moving a photo later shifts the ones it passes down). 'Put 6 before 2' means from 6 to 2. 'Make 3 first' means from 3 to 1.",
             props("title" to str("The job folder."), "from" to JSONObject().put("type", "integer").put("description", "The photo's current number."),
                   "to" to JSONObject().put("type", "integer").put("description", "The number it should become.")), "title", "from", "to"))
         put(tool("share_photos", "Shrink photos from a job folder to 25% size (small enough to email) and open the share menu so Bone can pick his email app. Use when he wants to email or send job pictures.",
