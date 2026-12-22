@@ -110,6 +110,8 @@ class Tools(
         put(tool("take_photo", "Open the camera so Bone can snap a photo (a price tag, a part, a measurement, a receipt, the job site). If he wants the picture kept in a job folder, give the folder name in 'note' and it's saved there automatically (the folder is made if needed). For pricing, leave 'note' empty and you'll get the photo in his next message.",
             props("purpose" to str("What the photo is for, e.g. 'price for the Smith job'."),
                   "note" to str("Job folder to save it in, e.g. 'Smith job'. Empty if he only wants it priced or looked at.")), "purpose"))
+        put(tool("delete_photos", "Delete photos from a job folder in Star. Confirm with Bone first unless it's just the last one.",
+            props("title" to str("The job folder."), "which" to str("'last' for the newest photo, or 'all'.")), "title", "which"))
         put(tool("add_photo_to_note", "Save the last photo Bone took into a job folder (made if needed). Use it when he says to put that picture in a job.",
             props("title" to str("The job folder, e.g. 'Smith job'.")), "title"))
         put(tool("remember", "Save a lasting fact about Bone (likes, people in his life, how he works, his preferences) so you know it in future chats. Use it on your own whenever he tells you something worth keeping.",
@@ -145,6 +147,13 @@ class Tools(
             "take_photo" -> { val n = input.optString("note", ""); onTakePhoto(input.optString("purpose", ""), n)
                 if (n.isNotBlank()) "The camera is opening. The camera keeps reopening after each shot so he can take as many as he wants; every one goes into the '$n' folder in Star and his phone's Pictures/Star folder. He presses back on the camera when he's done. Tell him that in one short sentence."
                 else "The camera is open. Tell him to snap it; the photo comes in his next message." }
+            "delete_photos" -> { val key = store.findNoteKey(input.getString("title"))
+                if (key == null) "No folder called '${input.getString("title")}'." else {
+                    val pics = store.photosFor(key)
+                    if (pics.isEmpty()) "There are no photos in '$key'." else {
+                        val gone = if (input.optString("which") == "all") pics else listOf(pics.last())
+                        gone.forEach { store.removePhoto(key, it.name) }; showNote(key)
+                        "Deleted ${gone.size} photo${if (gone.size == 1) "" else "s"} from '$key'. (Copies in his phone's Gallery stay until he deletes them there.)" } } }
             "add_photo_to_note" -> { val f = store.lastPhoto
                 if (f.isBlank() || !java.io.File(store.photoDir, f).exists()) "There's no photo to save yet."
                 else { val key = store.attachPhoto(input.getString("title"), f); showNote(key); "Saved the photo in the '$key' folder and opened it on screen." } }

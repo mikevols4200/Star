@@ -100,6 +100,11 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface fun onMic() = main.post { micPressed() }
         @JavascriptInterface fun takePhoto() = main.post { openCamera("") }
+        @JavascriptInterface fun deletePhoto(title: String, url: String) = main.post {
+            val key = store.findNoteKey(title) ?: title
+            store.removePhoto(key, android.net.Uri.parse(url).lastPathSegment ?: "")
+            tools.showNoteNow(key)
+        }
         @JavascriptInterface fun settingsShown(open: Boolean) = main.post {
             settingsOpen = open
             if (open) { try { recognizer?.cancel() } catch (e: Exception) {}; listening = false; muteBeeps(false) } else listenSoon(300)

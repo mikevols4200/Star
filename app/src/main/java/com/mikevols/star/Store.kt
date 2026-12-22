@@ -168,6 +168,15 @@ class Store(private val ctx: Context) {
         return key
     }
 
+    /** Removes one photo from a job folder and deletes it from Star. */
+    fun removePhoto(key: String, fileName: String): Boolean {
+        val p = notePhotos(); val a = p.optJSONArray(key) ?: return false
+        val keep = JSONArray(); var found = false
+        for (i in 0 until a.length()) if (a.getString(i) == fileName) found = true else keep.put(a.getString(i))
+        if (!found) return false
+        p.put(key, keep); photosFile.writeText(p.toString()); File(photoDir, fileName).delete(); return true
+    }
+
     fun dropPhotos(key: String) {
         val p = notePhotos(); p.optJSONArray(key)?.let { a -> for (i in 0 until a.length()) File(photoDir, a.getString(i)).delete() }
         p.remove(key); photosFile.writeText(p.toString())
