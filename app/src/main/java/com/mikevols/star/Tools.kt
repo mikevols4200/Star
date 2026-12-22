@@ -157,9 +157,9 @@ class Tools(
                     val pics = store.photosFor(key)
                     if (pics.isEmpty()) "There are no photos in '$key'." else {
                         val gone = pickPhotos(pics, input.optString("which", "last"))
-                        if (gone.isEmpty()) return "Those numbers don't match. '$key' has photos 1 to ${pics.size}."
+                        if (gone.isEmpty()) "Those numbers don't match. '$key' has photos 1 to ${pics.size}." else {
                         gone.forEach { store.removePhoto(key, it.name) }; showNote(key)
-                        "Deleted ${gone.size} photo${if (gone.size == 1) "" else "s"} from '$key'. (Copies in his phone's Gallery stay until he deletes them there.)" } } }
+                        "Deleted ${gone.size} photo${if (gone.size == 1) "" else "s"} from '$key'. (Copies in his phone's Gallery stay until he deletes them there.)" } } } }
             "move_photo" -> { val key = store.findNoteKey(input.getString("title"))
                 if (key == null) "No folder called '${input.getString("title")}'."
                 else if (store.movePhoto(key, input.getInt("from"), input.getInt("to"))) { showNote(key); "Moved photo ${input.getInt("from")} to spot ${input.getInt("to")} in '$key'. The numbers on screen are updated." }
