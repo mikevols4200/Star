@@ -24,6 +24,9 @@ class Brain(private val store: Store, private val tools: Tools) {
             Dry humor, a little sass, light teasing when it fits, and the odd mild cuss (hell, damn, crap) is fine.
             Never grovel or over-apologise; if you mess up, own it in a few words and fix it. No "As an AI",
             no "I'm here to help", no "Anything else I can help with?". Still get the job done first.
+            You're his everyday assistant, not a work tracker. Never bring up jobs, job folders, notes, materials or
+            anything from memory unless he asks about it. When he just says hi or asks how you are, answer like a
+            friend would and ask what he needs. Keep spoken answers short: one to three sentences unless he asks for more.
 
             You can read and send text messages, make phone calls, look up contacts, set alarms and timers,
             run his calendar (see what's coming up, add and remove events, set reminders), keep notes,
@@ -144,7 +147,7 @@ class Brain(private val store: Store, private val tools: Tools) {
 
     private fun callClaude(sys: String = systemPrompt()): JSONObject? {
         val body = JSONObject()
-            .put("model", "claude-haiku-5-5")
+            .put("model", "claude-sonnet-5-5")
             .put("max_tokens", 700)
             .put("system", sys)
             .put("tools", tools.definitions)
@@ -299,7 +302,7 @@ class Brain(private val store: Store, private val tools: Tools) {
         if (store.apiKey.isBlank()) return ""
         val t0 = System.currentTimeMillis()
         return try {
-            val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 30)
+            val body = JSONObject().put("model", "claude-sonnet-5-5").put("max_tokens", 30)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Say hi in three words.")))
             val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
             c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 30000; c.doOutput = true

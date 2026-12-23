@@ -304,7 +304,9 @@ class MainActivity : Activity() {
                 lastHeard = System.currentTimeMillis()
                 if (rest.length < 2) {                          // just "Hey Star"
                     awake = true
-                    speak(listOf("Hey Bone.", "Yeah, Bone?", "I'm here.", "What's up, Bone?").random())
+                    speak(listOf("Hey Bone, how can I help you today?", "Hey, what's going on today?", "How you doing today, Bone?",
+                        "What's on your mind today?", "Hey Bone, what do you need?", "What's up, Bone?", "Yeah, Bone? What can I do for you?",
+                        "Hey there. What's going on?").random())
                     return
                 }
                 caption(rest, true); ask(rest); return
