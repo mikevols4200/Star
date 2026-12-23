@@ -366,7 +366,7 @@ class MainActivity : Activity() {
         val out = mutableListOf<String>(); var cur = ""
         for (s in sentences) {
             // keep the first piece short so it comes back fast
-            val limit = if (out.isEmpty()) 90 else 220
+            val limit = if (out.isEmpty()) 90 else 2000   // at most 2 voice requests per answer, to stretch Google's free allowance
             if (cur.isNotEmpty() && cur.length + s.length > limit) { out += cur; cur = s } else cur = if (cur.isEmpty()) s else "$cur $s"
         }
         if (cur.isNotEmpty()) out += cur

@@ -92,11 +92,16 @@ class Brain(private val store: Store, private val tools: Tools) {
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg")
                 .put("data", android.util.Base64.encodeToString(photo, android.util.Base64.NO_WRAP))))
             .put(JSONObject().put("type", "text").put("text", said))))
+        // One system prompt for the whole turn: Claude's thinking blocks are tied to it, and the clock in it changes.
+        val sys = systemPrompt()
         repeat(8) {
-            val resp = callClaude() ?: run { history.remove(history.length() - 1); throw Exception("no answer") }
+            var resp = callClaude(sys)
+            if (resp == null && lastError.contains("thinking", true)) { stripThinking(); resp = callClaude(sys) }
+            if (resp == null) { history.remove(history.length() - 1); stripThinking(); throw Exception("no answer") }
             val content = resp.getJSONArray("content")
             history.put(JSONObject().put("role", "assistant").put("content", content))
             if (resp.optString("stop_reason") != "tool_use") {
+                stripThinking()
                 trimClaude()
                 val sb = StringBuilder()
                 for (i in 0 until content.length()) content.getJSONObject(i).let { if (it.optString("type") == "text") sb.append(it.getString("text")) }
@@ -115,6 +120,19 @@ class Brain(private val store: Store, private val tools: Tools) {
         return "That took more steps than I can manage at once. Try asking a bit more simply."
     }
 
+    /** Old thinking blocks can't be re-sent once the system prompt has changed, and they aren't needed after a turn ends. */
+    private fun stripThinking() {
+        for (i in 0 until history.length()) {
+            val m = history.getJSONObject(i)
+            val c = m.opt("content") as? JSONArray ?: continue
+            if (m.optString("role") != "assistant") continue
+            val keep = JSONArray()
+            for (j in 0 until c.length()) { val blk = c.getJSONObject(j); val t = blk.optString("type"); if (t != "thinking" && t != "redacted_thinking") keep.put(blk) }
+            if (keep.length() == 0) keep.put(JSONObject().put("type", "text").put("text", "..."))
+            m.put("content", keep)
+        }
+    }
+
     private fun trimClaude() {
         while (history.length() > 24) history.remove(0)
         while (history.length() > 0) {
@@ -124,11 +142,11 @@ class Brain(private val store: Store, private val tools: Tools) {
         }
     }
 
-    private fun callClaude(): JSONObject? {
+    private fun callClaude(sys: String = systemPrompt()): JSONObject? {
         val body = JSONObject()
             .put("model", "claude-haiku-5-5")
             .put("max_tokens", 700)
-            .put("system", systemPrompt())
+            .put("system", sys)
             .put("tools", tools.definitions)
             .put("messages", history)
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
@@ -142,7 +160,7 @@ class Brain(private val store: Store, private val tools: Tools) {
             val msg = try { JSONObject(c.errorStream.bufferedReader().readText()).getJSONObject("error").optString("message") } catch (e: Exception) { "" }
             lastError = when (code) {
                 401 -> "The Claude key isn't right. Make a new one and paste it again."
-                400 -> if (msg.contains("credit", true)) "The Claude account is out of credit." else "Claude said: $msg"
+                400 -> if (msg.contains("credit", true)) "The Claude account is out of credit." else if (msg.contains("thinking", true)) "thinking mix-up: $msg" else "Claude said: $msg"
                 429 -> "Claude is busy or the account hit its limit. Try again in a minute."
                 529 -> "Claude is overloaded right now. Try again in a minute."
                 else -> "Claude error $code. $msg"
