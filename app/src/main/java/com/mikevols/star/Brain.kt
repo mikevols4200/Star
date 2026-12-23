@@ -67,7 +67,8 @@ class Brain(private val store: Store, private val tools: Tools) {
 
     /** Returns the words Star should say. Runs on a background thread. */
     fun ask(said: String, photo: ByteArray? = null): String =
-        try { tools.turn++; if (store.geminiKey.isNotBlank()) askGemini(said, photo) else askClaude(said, photo) }
+        // The paid Claude key wins when it's there; the free Google key still does her voice and web search.
+        try { tools.turn++; if (store.apiKey.isNotBlank()) askClaude(said, photo) else askGemini(said, photo) }
         finally { if (photo != null) dropPhotos() }
 
     /** Photos are big; once answered, keep just a note that there was one. */
@@ -136,7 +137,19 @@ class Brain(private val store: Store, private val tools: Tools) {
         c.setRequestProperty("x-api-key", store.apiKey)
         c.setRequestProperty("anthropic-version", "2023-06-01")
         c.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (c.responseCode !in 200..299) return null
+        val code = c.responseCode
+        if (code !in 200..299) {
+            val msg = try { JSONObject(c.errorStream.bufferedReader().readText()).getJSONObject("error").optString("message") } catch (e: Exception) { "" }
+            lastError = when (code) {
+                401 -> "The Claude key isn't right. Make a new one and paste it again."
+                400 -> if (msg.contains("credit", true)) "The Claude account is out of credit." else "Claude said: $msg"
+                429 -> "Claude is busy or the account hit its limit. Try again in a minute."
+                529 -> "Claude is overloaded right now. Try again in a minute."
+                else -> "Claude error $code. $msg"
+            }
+            return null
+        }
+        lastError = ""
         return JSONObject(c.inputStream.bufferedReader().readText())
     }
 
@@ -264,6 +277,23 @@ class Brain(private val store: Store, private val tools: Tools) {
     }
 
     /** Tries each Google model with a tiny question and reports how each one did. */
+    fun testClaude(): String {
+        if (store.apiKey.isBlank()) return ""
+        val t0 = System.currentTimeMillis()
+        return try {
+            val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 30)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Say hi in three words.")))
+            val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 30000; c.doOutput = true
+            c.setRequestProperty("content-type", "application/json"); c.setRequestProperty("x-api-key", store.apiKey)
+            c.setRequestProperty("anthropic-version", "2023-06-01")
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val secs = "%.1f".format((System.currentTimeMillis() - t0) / 1000.0)
+            if (c.responseCode in 200..299) "Claude brain: working ($secs s). Star is using Claude.\n"
+            else "Claude brain: error ${c.responseCode} — " + (try { JSONObject(c.errorStream.bufferedReader().readText()).getJSONObject("error").optString("message") } catch (e: Exception) { "" }) + "\n"
+        } catch (e: Exception) { "Claude brain: couldn't connect (${e.javaClass.simpleName}).\n" }
+    }
+
     fun testGemini(): String {
         if (store.geminiKey.isBlank()) return "No free key saved yet."
         val out = StringBuilder()

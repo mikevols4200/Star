@@ -170,7 +170,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun testBrain() {
             thread {
                 js("window.settingsStatus && settingsStatus('Testing… this can take up to a minute.')")
-                val r = brain.testGemini()
+                val r = brain.testClaude() + brain.testGemini()
                 js("window.settingsStatus && settingsStatus(${JSONObject.quote(r)})")
             }
         }

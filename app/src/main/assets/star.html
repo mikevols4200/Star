@@ -88,7 +88,7 @@
   <button class="btn main" onclick="saveGemini()">Save free key</button>
   <p style="margin-top:10px">Bank, credit card and security-code texts are never read by the brain. Star just tells you one arrived.</p>
 
-  <h3>Optional: Claude key (paid, more private)</h3>
+  <h3>Claude key (paid brain)</h3>
   <p id="keyState"></p>
   <input id="key" type="password" placeholder="Paste key (starts with sk-ant)" autocomplete="off">
   <button class="btn" onclick="saveKey()">Save Claude key</button>
@@ -153,7 +153,7 @@ function render(){
   if (!window.Android) return;
   const s = JSON.parse(Android.getSettings());
   $('gemState').textContent = s.hasGemini ? 'Free key saved. Star is using Google Gemini.' : 'No free key yet. Star needs this to think and talk back.';
-  $('keyState').textContent = s.hasKey ? (s.hasGemini ? 'Claude key saved, but the free key is being used. Clear the free key to use Claude.' : 'Claude key saved. Star is using Claude.') : 'Not needed. Only if you want the paid, more private brain.';
+  $('keyState').textContent = s.hasKey ? 'Claude key saved. Star thinks with Claude. The Google key still does her voice and web search, so keep it too.' : 'Paste your Claude key here for a faster, smarter Star.';
   if ($('accounts')) $('accounts').innerHTML = s.accounts.length ? s.accounts.map(a => `<div class="row"><div>${esc(a.label)}${a.isDefault ? ' ★' : ''}<small>${esc(a.email)}</small></div><div>${a.isDefault ? '' : `<button data-def="${esc(a.email)}">Default</button> `}<button data-del="${esc(a.email)}">Remove</button></div></div>`).join('') : '<p>No email accounts yet.</p>';
   $('memory').innerHTML = s.memory.map((m, i) => `<div class="row"><div>${esc(m)}</div><button data-forget="${i}">Forget</button></div>`).join('');
   $('build').textContent = 'Build ' + s.build + (s.lastError ? ' · Last problem: ' + s.lastError : '');
