@@ -81,31 +81,31 @@
 </div>
 <div class="panel" id="settings">
   <h2>Star settings</h2>
-  <h3>Star's brain (free)</h3>
-  <p id="gemState"></p>
-  <p>Get a free key: on this phone go to <b>aistudio.google.com/apikey</b>, sign in with Google, tap <b>Create API key</b>, copy it, and paste it here.</p>
-  <input id="gkey" type="password" placeholder="Paste Google key (starts with AIza)" autocomplete="off">
-  <button class="btn main" onclick="saveGemini()">Save free key</button>
-  <p style="margin-top:10px">Bank, credit card and security-code texts are never read by the brain. Star just tells you one arrived.</p>
+  <button class="btn main" onclick="Android.checkUpdates()">Check for updates</button>
+  <button class="btn" onclick="Android.testBrain()">Test the brain</button>
+  <button class="btn" onclick="Android.chooseVoice()">Choose Star's voice</button>
+  <button class="btn" onclick="Android.newChat(); settingsStatus('Started a fresh conversation.')">Start a fresh conversation</button>
+  <div class="status" id="status"></div>
+  <p id="build" style="margin-top:6px"></p>
 
   <h3>Claude key (paid brain)</h3>
   <p id="keyState"></p>
   <input id="key" type="password" placeholder="Paste key (starts with sk-ant)" autocomplete="off">
   <button class="btn" onclick="saveKey()">Save Claude key</button>
 
-  <h3>Voice</h3>
-  <button class="btn" onclick="Android.chooseVoice()">Choose Star's voice</button>
+  <h3>Google key (voice and web search)</h3>
+  <p id="gemState"></p>
+  <input id="gkey" type="password" placeholder="Paste Google key (starts with AIza)" autocomplete="off">
+  <button class="btn" onclick="saveGemini()">Save Google key</button>
+  <p style="margin-top:10px">Bank, credit card and security-code texts are never read by the brain. Star just tells you one arrived.</p>
 
   <h3>What Star knows about you</h3>
-  <p>She adds to this herself as you talk. Tap Forget to remove something.</p>
-  <div id="memory"></div>
+  <button class="btn" id="memBtn" onclick="toggleMem()">Show what Star knows</button>
+  <div id="memWrap" style="display:none">
+    <p>She adds to this herself as you talk. Tap Forget to remove something.</p>
+    <div id="memory"></div>
+  </div>
 
-  <h3>App</h3>
-  <button class="btn" onclick="Android.checkUpdates()">Check for updates</button>
-  <button class="btn" onclick="Android.testBrain()">Test the brain</button>
-  <button class="btn" onclick="Android.newChat(); settingsStatus('Started a fresh conversation.')">Start a fresh conversation</button>
-  <p id="build" style="margin-top:10px"></p>
-  <div class="status" id="status"></div>
   <button class="btn" onclick="closePanel('settings')">Done</button>
 </div>
 <script>
@@ -152,9 +152,10 @@ window.settingsStatus = msg => { $('status').textContent = msg; };
 function render(){
   if (!window.Android) return;
   const s = JSON.parse(Android.getSettings());
-  $('gemState').textContent = s.hasGemini ? 'Free key saved. Star is using Google Gemini.' : 'No free key yet. Star needs this to think and talk back.';
+  $('gemState').textContent = s.hasGemini ? (s.hasKey ? 'Saved. Runs her voice and web search.' : 'Saved. Star is thinking with Google for now.') : 'No Google key yet. Star needs it for her voice.';
   $('keyState').textContent = s.hasKey ? 'Claude key saved. Star thinks with Claude. The Google key still does her voice and web search, so keep it too.' : 'Paste your Claude key here for a faster, smarter Star.';
   if ($('accounts')) $('accounts').innerHTML = s.accounts.length ? s.accounts.map(a => `<div class="row"><div>${esc(a.label)}${a.isDefault ? ' ★' : ''}<small>${esc(a.email)}</small></div><div>${a.isDefault ? '' : `<button data-def="${esc(a.email)}">Default</button> `}<button data-del="${esc(a.email)}">Remove</button></div></div>`).join('') : '<p>No email accounts yet.</p>';
+  memCount = s.memory.length; setMemBtn();
   $('memory').innerHTML = s.memory.map((m, i) => `<div class="row"><div>${esc(m)}</div><button data-forget="${i}">Forget</button></div>`).join('');
   $('build').textContent = 'Build ' + s.build + (s.lastError ? ' · Last problem: ' + s.lastError : '');
 }
@@ -164,7 +165,10 @@ $('settings').addEventListener('click', e => {
   if (b.dataset.def) { Android.setDefault(b.dataset.def); render(); }
   if (b.dataset.forget) { Android.forget(+b.dataset.forget); render(); }
 });
-window.openSettings = () => { $('status').textContent = ''; render(); $('settings').classList.add('on'); if (window.Android) Android.settingsShown(true); };
+let memCount = 0;
+function setMemBtn(){ const open = $('memWrap').style.display !== 'none'; $('memBtn').textContent = (open ? 'Hide' : 'Show') + ' what Star knows (' + memCount + ')'; }
+window.toggleMem = () => { const w = $('memWrap'); w.style.display = w.style.display === 'none' ? 'block' : 'none'; setMemBtn(); };
+window.openSettings = () => { $('memWrap').style.display = 'none'; $('status').textContent = ''; render(); $('settings').classList.add('on'); if (window.Android) Android.settingsShown(true); };
 window.saveGemini = () => { const k = $('gkey').value.trim(); if (!k) return settingsStatus('Paste the key first.'); Android.saveGeminiKey(k); $('gkey').value = ''; settingsStatus('Free key saved. Tap Done and talk to me.'); render(); };
 window.saveKey = () => { const k = $('key').value.trim(); if (!k) return settingsStatus('Paste the key first.'); Android.saveKey(k); $('key').value = ''; settingsStatus('Key saved.'); render(); };
 window.addAccount = () => {
