@@ -200,7 +200,8 @@ class MainActivity : Activity() {
         @JavascriptInterface fun testBrain() {
             thread {
                 js("window.settingsStatus && settingsStatus('Testing… this can take up to a minute.')")
-                val r = brain.testClaude() + brain.testGemini()
+                val fal = speaker.falBalance()?.let { "fal voice credit: ${"$"}${"%.2f".format(it)}\n" } ?: if (store.falKey.isNotBlank()) "fal voice credit: fal won't show the balance to this key.\n" else ""
+                val r = brain.testClaude() + fal + brain.testGemini()
                 js("window.settingsStatus && settingsStatus(${JSONObject.quote(r)})")
             }
         }
@@ -360,6 +361,7 @@ class MainActivity : Activity() {
             var problem = ""
             val reply = try { brain.ask(said) { s -> main.post { streamSay(s) } } } catch (e: Exception) { problem = e.message.orEmpty(); null }
             val streamed = reply != null && brain.streamedAll
+            checkFal()
             main.post {
                 busy = false
                 streamEnd()
@@ -482,7 +484,9 @@ class MainActivity : Activity() {
                     while (true) { val more = queue.poll() ?: break; if (more == streamStop) { ended = true; break }; sb.append(' ').append(more) }
                     val part = sb.toString()
                     val f = if (!natural || failed) null else synthPart(part, studio)
-                    if (natural && f == null && !failed) { failed = true; voiceProblem = speaker.lastError } else if (f != null) voiceProblem = ""
+                    if (natural && f == null && !failed) { failed = true; voiceProblem = speaker.lastError
+                        if (studio && (voiceProblem.contains("credit", true) || voiceProblem.contains("top-up", true) || voiceProblem.contains("locked", true))) falWarning = "Bone, your fal voice money ran out, so I'm on the backup voice. Top it up on fal.ai." }
+                    else if (f != null) voiceProblem = ""
                     main.post { if (token == speakToken) { playQueue.add(f ?: part); if (!playingNow) playNext() } }
                     if (ended) break
                 }
@@ -490,6 +494,27 @@ class MainActivity : Activity() {
             }
         }
         q.put(s)
+    }
+
+    // ----- fal money check: warn Bone once when it's down to about $2 -----
+    private var falWarning = ""
+    private var lastFalCheck = 0L
+    private fun checkFal() {
+        if (store.falKey.isBlank() || store.voiceMode != "studio") return
+        val now = System.currentTimeMillis()
+        if (now - lastFalCheck < 10 * 60_000L) return
+        lastFalCheck = now
+        thread {
+            val bal = speaker.falBalance() ?: return@thread
+            val prefs = getSharedPreferences("star_plain", MODE_PRIVATE)
+            if (bal <= 2.0) {
+                val day = java.text.SimpleDateFormat("yyyyMMdd", Locale.US).format(java.util.Date())
+                if (prefs.getString("falWarned", "") != day) {
+                    prefs.edit().putString("falWarned", day).apply()
+                    falWarning = "Heads up, Bone. Your fal voice money is down to ${"$"}${"%.2f".format(bal)}. Top it up on fal.ai when you get a chance."
+                }
+            }
+        }
     }
 
     private fun streamEnd() { streamQ?.put(streamStop); streamQ = null }
@@ -537,6 +562,7 @@ class MainActivity : Activity() {
     }
 
     private fun finishTalking() {
+        if (falWarning.isNotBlank()) { val w = falWarning; falWarning = ""; speak(w); return }
         player = null
         playingNow = false
         speaking = false

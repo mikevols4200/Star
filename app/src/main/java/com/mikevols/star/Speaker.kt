@@ -64,6 +64,18 @@ class Speaker(private val ctx: Context, private val store: Store) {
         } catch (e: Exception) { lastError = "fal voice: ${e.javaClass.simpleName}"; null }
     }
 
+    /** fal credit left in dollars, or null if fal won't say (some keys can't see billing). */
+    fun falBalance(): Double? {
+        if (store.falKey.isBlank()) return null
+        return try {
+            val c = java.net.URL("https://api.fal.ai/v1/account/billing?expand=credits").openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 15000
+            c.setRequestProperty("Authorization", "Key " + store.falKey); c.setRequestProperty("Accept", "application/json")
+            if (c.responseCode !in 200..299) return null
+            org.json.JSONObject(c.inputStream.bufferedReader().readText()).optJSONObject("credits")?.optDouble("current_balance")?.takeIf { !it.isNaN() }
+        } catch (e: Exception) { null }
+    }
+
     fun synth(text: String, voice: String = store.naturalVoice, name: String = "say"): File? {
         if (store.geminiKey.isBlank()) { lastError = "No Google key saved."; return null }
         val models = (listOfNotNull(workingModel) + TTS_MODELS).distinct()
