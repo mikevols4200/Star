@@ -19,6 +19,13 @@ class Speaker(private val ctx: Context, private val store: Store) {
     var lastError = ""
 
     companion object {
+        // Studio (fal) voices, women first since that's what Bone wants.
+        val STUDIO = listOf(
+            "Ashley" to "warm, easy-going", "Sarah" to "friendly, natural", "Olivia" to "bright, clear", "Julia" to "calm, smooth",
+            "Deborah" to "mature, relaxed", "Wendy" to "cheerful", "Elizabeth" to "polished", "Luna" to "soft, laid-back",
+            "Jessica" to "casual", "Lauren" to "confident", "Kayla" to "upbeat", "Chloe" to "young, lively",
+            "Celeste" to "gentle", "Pippa" to "British", "Serena" to "smooth, low", "Victoria" to "classy",
+            "Craig" to "man, friendly", "Callum" to "man, Scottish-ish", "Dennis" to "man, relaxed")
         /** name to a short description; men first since that's what Bone wants. */
         val VOICES = listOf(
             "Algenib" to "man, gravelly", "Charon" to "man, calm and clear", "Orus" to "man, firm",
@@ -33,6 +40,29 @@ class Speaker(private val ctx: Context, private val store: Store) {
 
     private var workingModel: String? = null
     private var useInteractions = true
+
+    /** Studio voice through fal.ai (Inworld TTS-1.5 Max): the most human-sounding one, about a penny per 1,000 letters. */
+    fun synthFal(text: String, voice: String = store.studioVoice, name: String = "say"): File? {
+        if (store.falKey.isBlank()) { lastError = "No fal key saved."; return null }
+        return try {
+            val c = java.net.URL("https://fal.run/fal-ai/inworld-tts").openConnection() as java.net.HttpURLConnection
+            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 40000; c.doOutput = true
+            c.setRequestProperty("Authorization", "Key " + store.falKey)
+            c.setRequestProperty("Content-Type", "application/json")
+            val body = org.json.JSONObject().put("text", text.take(1900)).put("voice", voice).put("sample_rate_hertz", 24000)
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            if (code !in 200..299) {
+                val msg = try { c.errorStream.bufferedReader().readText().take(160) } catch (e: Exception) { "" }
+                lastError = when (code) { 401, 403 -> "fal key isn't right (or fal account needs a top-up): $msg"; 402 -> "fal account is out of credit."; else -> "fal voice error $code $msg" }
+                return null
+            }
+            val url = org.json.JSONObject(c.inputStream.bufferedReader().readText()).getJSONObject("audio").getString("url")
+            val f = File(ctx.cacheDir, "$name.wav")
+            java.net.URL(url).openStream().use { inp -> f.outputStream().use { inp.copyTo(it) } }
+            lastError = ""; f
+        } catch (e: Exception) { lastError = "fal voice: ${e.javaClass.simpleName}"; null }
+    }
 
     fun synth(text: String, voice: String = store.naturalVoice, name: String = "say"): File? {
         if (store.geminiKey.isBlank()) { lastError = "No Google key saved."; return null }

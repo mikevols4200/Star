@@ -75,6 +75,14 @@ class Store(private val ctx: Context) {
         get() = prefs.getString("key", "").orEmpty()
         set(v) = prefs.edit().putString("key", v.trim()).apply()
 
+    var falKey: String
+        get() = prefs.getString("fal", "").orEmpty()
+        set(v) = prefs.edit().putString("fal", v.trim()).apply()
+
+    var studioVoice: String
+        get() = prefs.getString("studioVoice", "Ashley (en)") ?: "Ashley (en)"
+        set(v) = prefs.edit().putString("studioVoice", v).apply()
+
     var geminiKey: String
         get() = prefs.getString("gemini", "").orEmpty()
         set(v) = prefs.edit().putString("gemini", v.trim()).apply()

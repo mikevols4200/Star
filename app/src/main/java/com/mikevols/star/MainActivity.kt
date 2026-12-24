@@ -121,6 +121,8 @@ class MainActivity : Activity() {
             return JSONObject()
                 .put("hasKey", store.apiKey.isNotBlank())
                 .put("hasGemini", store.geminiKey.isNotBlank())
+                .put("hasFal", store.falKey.isNotBlank())
+                .put("studioVoice", store.studioVoice.removeSuffix(" (en)"))
                 .put("accounts", accounts)
                 .put("memory", JSONArray(store.memory))
                 .put("build", build)
@@ -129,6 +131,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun saveKey(key: String) { store.apiKey = key }
+        @JavascriptInterface fun saveFalKey(key: String) { store.falKey = key; if (key.isNotBlank()) store.voiceMode = "studio" }
         @JavascriptInterface fun saveGeminiKey(key: String) { store.geminiKey = key; store.geminiModel = null }
 
         /** Returns "" if it worked, otherwise a message to show. */
@@ -331,8 +334,11 @@ class MainActivity : Activity() {
             main.post {
                 busy = false
                 if (reply == null) {
-                    val why = if (problem.isNotBlank() && problem != "no answer") problem else "Check the internet and the key in settings, then try again."
-                    speak("I couldn't reach my brain just now. $why")
+                    if (brain.lastError.contains("credit", true)) speak("Bone, I'm out of credit. Top up the Claude account in the Console and I'll be back.")
+                    else {
+                        val why = if (problem.isNotBlank() && problem != "no answer") problem else "Check the internet and the key in settings, then try again."
+                        speak("I couldn't reach my brain just now. $why")
+                    }
                 } else speak(reply)
             }
         }
@@ -385,7 +391,8 @@ class MainActivity : Activity() {
         playQueue.clear(); playingNow = false
         try { player?.release() } catch (e: Exception) {}; player = null
         tts?.stop()
-        val natural = (voiceOverride != null || store.voiceMode == "natural") && store.geminiKey.isNotBlank()
+        val studio = if (voiceOverride != null) voiceOverride.endsWith("(en)") else (store.voiceMode == "studio" && store.falKey.isNotBlank())
+        val natural = studio || ((voiceOverride != null || store.voiceMode == "natural") && store.geminiKey.isNotBlank())
         if (!natural) { synthDone = true; playQueue.add(text); playNext(); return }
         synthDone = false
         val parts = chunks(text)
@@ -393,7 +400,9 @@ class MainActivity : Activity() {
             var failed = false
             parts.forEachIndexed { n, part ->
                 if (token != speakToken) return@thread
-                val f = if (failed) null else speaker.synth(part, voiceOverride ?: store.naturalVoice, "say$n")
+                val f = if (failed) null else if (studio) (speaker.synthFal(part, voiceOverride ?: store.studioVoice, "say$n")
+                        ?: run { val why = speaker.lastError; if (store.geminiKey.isNotBlank()) speaker.synth(part, store.naturalVoice, "say$n").also { speaker.lastError = why } else null })
+                    else speaker.synth(part, voiceOverride ?: store.naturalVoice, "say$n")
                 if (f == null && !failed) { failed = true; voiceProblem = speaker.lastError } else if (f != null) voiceProblem = ""
                 main.post { if (token == speakToken) { playQueue.add(f ?: part); if (!playingNow) playNext() } }
             }
@@ -455,10 +464,24 @@ class MainActivity : Activity() {
     private fun chooseVoice() {
         AlertDialog.Builder(this)
             .setTitle("Star's voice")
-            .setItems(arrayOf("Natural voices (sound like a real person)", "Phone voices (robotic, always work)")) { _, i ->
-                if (i == 0) chooseNatural() else choosePhone()
+            .setItems(arrayOf("Studio voices (fal, most human)", "Google voices (free, limited per day)", "Phone voices (robotic, always work)")) { _, i ->
+                when (i) { 0 -> chooseStudio(); 1 -> chooseNatural(); else -> choosePhone() }
             }
             .setNegativeButton("Close", null).show()
+    }
+
+    private fun chooseStudio() {
+        if (store.falKey.isBlank()) { caption("Save your fal key in settings first."); speak("Save your fal key in settings first, Bone."); return }
+        val names = Speaker.STUDIO.map { (n, d) -> "$n — $d${if (store.voiceMode == "studio" && store.studioVoice == "$n (en)") "  ✓" else ""}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Tap one to hear it, it takes a second")
+            .setItems(names) { _, i ->
+                val v = Speaker.STUDIO[i].first + " (en)"
+                store.studioVoice = v; store.voiceMode = "studio"
+                speak("Hey Bone, this is how I'd sound. What do you think?", v)
+                main.postDelayed({ chooseStudio() }, 400)
+            }
+            .setNegativeButton("Done", null).show()
     }
 
     private fun chooseNatural() {

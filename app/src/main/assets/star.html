@@ -93,7 +93,12 @@
   <input id="key" type="password" placeholder="Paste key (starts with sk-ant)" autocomplete="off">
   <button class="btn" onclick="saveKey()">Save Claude key</button>
 
-  <h3>Google key (voice and web search)</h3>
+  <h3>fal key (human-sounding voice)</h3>
+  <p id="falState"></p>
+  <input id="fkey" type="password" placeholder="Paste fal key" autocomplete="off">
+  <button class="btn" onclick="saveFal()">Save fal key</button>
+
+  <h3>Google key (backup voice)</h3>
   <p id="gemState"></p>
   <input id="gkey" type="password" placeholder="Paste Google key (starts with AIza)" autocomplete="off">
   <button class="btn" onclick="saveGemini()">Save Google key</button>
@@ -152,7 +157,8 @@ window.settingsStatus = msg => { $('status').textContent = msg; };
 function render(){
   if (!window.Android) return;
   const s = JSON.parse(Android.getSettings());
-  $('gemState').textContent = s.hasGemini ? (s.hasKey ? 'Saved. Runs her voice and web search.' : 'Saved. Star is thinking with Google for now.') : 'No Google key yet. Star needs it for her voice.';
+  $('gemState').textContent = s.hasGemini ? (s.hasKey ? 'Saved. Backup voice if the studio voice fails.' : 'Saved. Star is thinking with Google for now.') : 'No Google key yet. Star needs it for her voice.';
+  $('falState').textContent = s.hasFal ? 'Saved. Star talks with the studio voice (' + s.studioVoice + '). Change it under Choose Star\'s voice.' : 'Paste your fal.ai key here to get rid of the robot voice.';
   $('keyState').textContent = s.hasKey ? 'Claude key saved. Star thinks with Claude. The Google key still does her voice and web search, so keep it too.' : 'Paste your Claude key here for a faster, smarter Star.';
   if ($('accounts')) $('accounts').innerHTML = s.accounts.length ? s.accounts.map(a => `<div class="row"><div>${esc(a.label)}${a.isDefault ? ' ★' : ''}<small>${esc(a.email)}</small></div><div>${a.isDefault ? '' : `<button data-def="${esc(a.email)}">Default</button> `}<button data-del="${esc(a.email)}">Remove</button></div></div>`).join('') : '<p>No email accounts yet.</p>';
   memCount = s.memory.length; setMemBtn();
@@ -169,6 +175,7 @@ let memCount = 0;
 function setMemBtn(){ const open = $('memWrap').style.display !== 'none'; $('memBtn').textContent = (open ? 'Hide' : 'Show') + ' what Star knows (' + memCount + ')'; }
 window.toggleMem = () => { const w = $('memWrap'); w.style.display = w.style.display === 'none' ? 'block' : 'none'; setMemBtn(); };
 window.openSettings = () => { $('memWrap').style.display = 'none'; $('status').textContent = ''; render(); $('settings').classList.add('on'); if (window.Android) Android.settingsShown(true); };
+window.saveFal = () => { const k = $('fkey').value.trim(); if (!k) return settingsStatus('Paste the key first.'); Android.saveFalKey(k); $('fkey').value = ''; settingsStatus('fal key saved. Tap Choose Star\'s voice to pick one.'); render(); };
 window.saveGemini = () => { const k = $('gkey').value.trim(); if (!k) return settingsStatus('Paste the key first.'); Android.saveGeminiKey(k); $('gkey').value = ''; settingsStatus('Free key saved. Tap Done and talk to me.'); render(); };
 window.saveKey = () => { const k = $('key').value.trim(); if (!k) return settingsStatus('Paste the key first.'); Android.saveKey(k); $('key').value = ''; settingsStatus('Key saved.'); render(); };
 window.addAccount = () => {
