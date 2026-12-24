@@ -344,9 +344,10 @@ class Tools(
         val now = java.text.SimpleDateFormat("EEEE, MMMM d, yyyy, h:mm a", java.util.Locale.US).format(java.util.Date())
         val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 600)
             .put("tools", JSONArray().put(JSONObject().put("type", "web_search_20250305").put("name", "web_search").put("max_uses", 2)
-                .put("user_location", JSONObject().put("type", "approximate").put("timezone", "America/Chicago").put("country", "US"))))
+                .put("user_location", JSONObject().put("type", "approximate").put("timezone", "America/Chicago").put("country", "US")
+                    .apply { if (store.city.isNotBlank()) put("city", store.city); if (store.region.isNotBlank()) put("region", store.region) })))
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content",
-                "Search the web and answer briefly and plainly, in a few spoken sentences, with the key facts and numbers. No links, no markdown. It is now $now, US Central time. Question: $query")))
+                "Search the web and answer briefly and plainly, in a few spoken sentences, with the key facts and numbers. No links, no markdown. It is now $now, US Central time.${if (store.city.isNotBlank()) " The person is in " + store.city + (if (store.region.isNotBlank()) ", " + store.region else "") + "." else ""} Question: $query")))
         return try {
             val c = java.net.URL("https://api.anthropic.com/v1/messages").openConnection() as java.net.HttpURLConnection
             c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 45000; c.doOutput = true

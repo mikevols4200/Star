@@ -63,7 +63,7 @@ class Brain(private val store: Store, private val tools: Tools) {
             When he tells you something lasting about himself, his people, his work or his
             preferences, save it with the remember tool without making a fuss about it.
 
-            It is now $now.
+            It is now $now.${if (store.city.isNotBlank()) " Bone is in or near ${store.city}${if (store.region.isNotBlank()) ", " + store.region else ""}. Use that for weather and anything local unless he names another place." else ""}
         """.trimIndent()
     }
 
@@ -104,6 +104,7 @@ class Brain(private val store: Store, private val tools: Tools) {
             if (resp == null) { history.remove(history.length() - 1); stripThinking(); throw Exception("no answer") }
             val content = resp.getJSONArray("content")
             history.put(JSONObject().put("role", "assistant").put("content", content))
+            if (resp.optString("stop_reason") == "pause_turn") return@repeat   // Claude's own search paused; keep going
             if (resp.optString("stop_reason") != "tool_use") {
                 stripThinking()
                 trimClaude()
@@ -146,12 +147,23 @@ class Brain(private val store: Store, private val tools: Tools) {
         }
     }
 
+    /** Star's own tools, but web search is done by Claude itself in the same call, which is quicker. */
+    private fun claudeTools(): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until tools.definitions.length()) tools.definitions.getJSONObject(i).let { if (it.optString("name") != "web_search") out.put(it) }
+        val loc = JSONObject().put("type", "approximate").put("timezone", "America/Chicago").put("country", "US")
+        if (store.city.isNotBlank()) loc.put("city", store.city)
+        if (store.region.isNotBlank()) loc.put("region", store.region)
+        out.put(JSONObject().put("type", "web_search_20250305").put("name", "web_search").put("max_uses", 2).put("user_location", loc))
+        return out
+    }
+
     private fun callClaude(sys: String = systemPrompt()): JSONObject? {
         val body = JSONObject()
             .put("model", "claude-sonnet-5-5")
             .put("max_tokens", 700)
             .put("system", sys)
-            .put("tools", tools.definitions)
+            .put("tools", claudeTools())
             .put("messages", history)
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 60000; c.doOutput = true

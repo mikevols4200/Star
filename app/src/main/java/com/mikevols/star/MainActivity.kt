@@ -77,11 +77,38 @@ class MainActivity : Activity() {
         val wanted = arrayOf(
             Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS,
             Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS,
-            Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR
+            Manifest.permission.CALL_PHONE, Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
+            Manifest.permission.ACCESS_COARSE_LOCATION
         ).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
 
         if (!brain.hasBrain()) main.postDelayed({ js("window.openSettings && openSettings()") }, 900)
+        updateCity()
+    }
+
+    /** Rough town from the phone (no GPS needed), so weather and "near me" answers are local. */
+    private fun updateCity() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        thread {
+            try {
+                val lm = getSystemService(android.location.LocationManager::class.java)
+                val loc = listOf(android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.PASSIVE_PROVIDER, android.location.LocationManager.GPS_PROVIDER)
+                    .mapNotNull { p -> try { lm.getLastKnownLocation(p) } catch (e: SecurityException) { null } }.maxByOrNull { it.time }
+                if (loc == null) {
+                    main.post { try { lm.requestSingleUpdate(android.location.LocationManager.NETWORK_PROVIDER, object : android.location.LocationListener {
+                        override fun onLocationChanged(l: android.location.Location) { thread { saveCity(l) } } }, mainLooper) } catch (e: Exception) {} }
+                } else saveCity(loc)
+            } catch (e: Exception) {}
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun saveCity(l: android.location.Location) {
+        try {
+            val a = android.location.Geocoder(this, java.util.Locale.US).getFromLocation(l.latitude, l.longitude, 1)?.firstOrNull() ?: return
+            val town = a.locality ?: a.subAdminArea ?: return
+            store.city = town; store.region = a.adminArea ?: ""
+        } catch (e: Exception) {}
     }
 
     override fun onDestroy() {
@@ -647,8 +674,11 @@ class MainActivity : Activity() {
         return out.toByteArray()
     }
 
+    private fun afterPermissions() { updateCity() }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        afterPermissions()
         val mic = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
         if (mic >= 0 && grantResults.getOrNull(mic) != PackageManager.PERMISSION_GRANTED) {
             caption("Star needs the microphone to hear you. Allow it in Settings, Apps, Star, Permissions.")

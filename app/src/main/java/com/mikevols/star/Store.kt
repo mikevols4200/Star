@@ -75,6 +75,14 @@ class Store(private val ctx: Context) {
         get() = prefs.getString("key", "").orEmpty()
         set(v) = prefs.edit().putString("key", v.trim()).apply()
 
+    /** Where Bone is, worked out from the phone (city level only), e.g. "Springfield, Missouri". */
+    var city: String
+        get() = prefs.getString("city", "").orEmpty().ifBlank { "Crestview" }   // Bone's home town until the phone says otherwise
+        set(v) = prefs.edit().putString("city", v).apply()
+    var region: String
+        get() = prefs.getString("region", "").orEmpty().ifBlank { "Florida" }
+        set(v) = prefs.edit().putString("region", v).apply()
+
     var falKey: String
         get() = prefs.getString("fal", "").orEmpty()
         set(v) = prefs.edit().putString("fal", v.trim()).apply()
