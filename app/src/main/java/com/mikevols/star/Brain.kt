@@ -70,9 +70,9 @@ class Brain(private val store: Store, private val tools: Tools) {
     private fun memoryText() = store.memory.joinToString("\n") { "- " + it }
 
     /** Returns the words Star should say. Runs on a background thread. */
-    fun ask(said: String, photo: ByteArray? = null): String =
+    fun ask(said: String, photo: ByteArray? = null, onSpeak: ((String) -> Unit)? = null): String =
         // The paid Claude key wins when it's there; the free Google key still does her voice and web search.
-        try { tools.turn++; if (store.apiKey.isNotBlank()) askClaude(said, photo) else askGemini(said, photo) }
+        try { tools.turn++; if (store.apiKey.isNotBlank()) askClaude(said, photo, onSpeak) else askGemini(said, photo) }
         finally { if (photo != null) dropPhotos() }
 
     /** Photos are big; once answered, keep just a note that there was one. */
@@ -90,7 +90,12 @@ class Brain(private val store: Store, private val tools: Tools) {
     fun hasBrain() = store.geminiKey.isNotBlank() || store.apiKey.isNotBlank()
 
     // ================= Claude =================
-    private fun askClaude(said: String, photo: ByteArray? = null): String {
+    /** True if the last Claude answer was already spoken piece by piece while it streamed in. */
+    var streamedAll = false
+
+    private fun askClaude(said: String, photo: ByteArray? = null, onSpeak: ((String) -> Unit)? = null): String {
+        streamedAll = false
+        var spokeAny = false
         if (photo == null) history.put(JSONObject().put("role", "user").put("content", said))
         else history.put(JSONObject().put("role", "user").put("content", JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg")
@@ -99,8 +104,11 @@ class Brain(private val store: Store, private val tools: Tools) {
         // One system prompt for the whole turn: Claude's thinking blocks are tied to it, and the clock in it changes.
         val sys = systemPrompt()
         repeat(8) {
-            var resp = callClaude(sys)
-            if (resp == null && lastError.contains("thinking", true)) { stripThinking(); resp = callClaude(sys) }
+            var spokeNow = false
+            val speaker = Sentences { s -> spokeAny = true; spokeNow = true; onSpeak?.invoke(s) }
+            var resp = callClaude(sys, if (onSpeak != null) speaker else null)
+            if (resp == null && lastError.contains("thinking", true)) { stripThinking(); resp = callClaude(sys, if (onSpeak != null && !spokeAny) speaker else null) }
+            speaker.flush()
             if (resp == null) { history.remove(history.length() - 1); stripThinking(); throw Exception("no answer") }
             val content = resp.getJSONArray("content")
             history.put(JSONObject().put("role", "assistant").put("content", content))
@@ -108,6 +116,7 @@ class Brain(private val store: Store, private val tools: Tools) {
             if (resp.optString("stop_reason") != "tool_use") {
                 stripThinking()
                 trimClaude()
+                streamedAll = spokeNow
                 val sb = StringBuilder()
                 for (i in 0 until content.length()) content.getJSONObject(i).let { if (it.optString("type") == "text") sb.append(it.getString("text")) }
                 return sb.toString().trim().ifBlank { "Done." }
@@ -158,13 +167,44 @@ class Brain(private val store: Store, private val tools: Tools) {
         return out
     }
 
-    private fun callClaude(sys: String = systemPrompt()): JSONObject? {
+    /** Collects streamed text and hands out whole sentences, so Star can start talking before the answer is finished. */
+    class Sentences(private val out: (String) -> Unit) {
+        private val buf = StringBuilder()
+        private var sent = 0
+        fun add(t: String) {
+            buf.append(t)
+            while (true) {
+                val m = Regex("""[.!?…](["')\]]?)\s""").find(buf) ?: break
+                val end = m.range.last + 1
+                val s = buf.substring(0, end).trim()
+                // first piece goes out as soon as it's a sentence; later ones wait for a bit more so the voice flows
+                if (sent > 0 && s.length < 40 && buf.length < 400) {
+                    val next = Regex("""[.!?…](["')\]]?)\s""").findAll(buf).drop(1).firstOrNull() ?: break
+                    val e2 = next.range.last + 1
+                    emit(buf.substring(0, e2).trim()); buf.delete(0, e2); continue
+                }
+                emit(s); buf.delete(0, end)
+            }
+        }
+        fun flush() { val s = buf.toString().trim(); buf.setLength(0); if (s.isNotEmpty()) emit(s) }
+        private fun emit(s: String) { if (s.isNotBlank()) { sent++; out(s) } }
+    }
+
+    private fun callClaude(sys: String = systemPrompt(), stream: Sentences? = null): JSONObject? {
+        // Split the system prompt: the big unchanging part is cached by Claude (faster, cheaper); the clock part isn't.
+        val cut = sys.lastIndexOf("It is now ")
+        val sysArr = JSONArray()
+        if (cut > 0) {
+            sysArr.put(JSONObject().put("type", "text").put("text", sys.substring(0, cut)).put("cache_control", JSONObject().put("type", "ephemeral")))
+            sysArr.put(JSONObject().put("type", "text").put("text", sys.substring(cut)))
+        } else sysArr.put(JSONObject().put("type", "text").put("text", sys))
         val body = JSONObject()
-            .put("model", "claude-sonnet-5-5")
-            .put("max_tokens", 700)
-            .put("system", sys)
+            .put("model", "claude-haiku-5-5")
+            .put("max_tokens", 600)
+            .put("system", sysArr)
             .put("tools", claudeTools())
             .put("messages", history)
+            .put("stream", true)
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 60000; c.doOutput = true
         c.setRequestProperty("content-type", "application/json")
@@ -183,8 +223,43 @@ class Brain(private val store: Store, private val tools: Tools) {
             }
             return null
         }
+        // Read the stream and rebuild the full answer, block by block.
+        val blocks = sortedMapOf<Int, JSONObject>()
+        val partial = mutableMapOf<Int, StringBuilder>()
+        var stop = ""
+        c.inputStream.bufferedReader().useLines { lines ->
+            for (line in lines) {
+                if (!line.startsWith("data:")) continue
+                val ev = try { JSONObject(line.substring(5).trim()) } catch (e: Exception) { continue }
+                when (ev.optString("type")) {
+                    "content_block_start" -> {
+                        val i = ev.getInt("index"); val blk = ev.getJSONObject("content_block")
+                        blocks[i] = blk
+                        if (blk.optString("type") in setOf("tool_use", "server_tool_use")) partial[i] = StringBuilder()
+                    }
+                    "content_block_delta" -> {
+                        val i = ev.getInt("index"); val d = ev.getJSONObject("delta"); val blk = blocks[i] ?: continue
+                        when (d.optString("type")) {
+                            "text_delta" -> { val t = d.getString("text"); blk.put("text", blk.optString("text") + t); stream?.add(t) }
+                            "input_json_delta" -> partial[i]?.append(d.optString("partial_json"))
+                            "thinking_delta" -> blk.put("thinking", blk.optString("thinking") + d.optString("thinking"))
+                            "signature_delta" -> blk.put("signature", d.optString("signature"))
+                            "citations_delta" -> {}
+                        }
+                    }
+                    "content_block_stop" -> {
+                        val i = ev.getInt("index")
+                        partial.remove(i)?.let { p -> blocks[i]?.put("input", if (p.isBlank()) JSONObject() else try { JSONObject(p.toString()) } catch (e: Exception) { JSONObject() }) }
+                        blocks[i]?.remove("citations")
+                    }
+                    "message_delta" -> ev.optJSONObject("delta")?.optString("stop_reason")?.let { if (it.isNotBlank() && it != "null") stop = it }
+                    "error" -> { lastError = "Claude: " + ev.optJSONObject("error")?.optString("message"); return null }
+                }
+            }
+        }
         lastError = ""
-        return JSONObject(c.inputStream.bufferedReader().readText())
+        val content = JSONArray(); blocks.values.forEach { content.put(it) }
+        return JSONObject().put("content", content).put("stop_reason", stop)
     }
 
     // ================= Gemini (free key from aistudio.google.com) =================
@@ -315,7 +390,7 @@ class Brain(private val store: Store, private val tools: Tools) {
         if (store.apiKey.isBlank()) return ""
         val t0 = System.currentTimeMillis()
         return try {
-            val body = JSONObject().put("model", "claude-sonnet-5-5").put("max_tokens", 30)
+            val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 30)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "Say hi in three words.")))
             val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
             c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 30000; c.doOutput = true

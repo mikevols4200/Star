@@ -285,7 +285,8 @@ class MainActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
         }
         muteBeeps(true)
         listening = true
@@ -357,9 +358,12 @@ class MainActivity : Activity() {
         val started = System.currentTimeMillis()
         thread {
             var problem = ""
-            val reply = try { brain.ask(said) } catch (e: Exception) { problem = e.message.orEmpty(); null }
+            val reply = try { brain.ask(said) { s -> main.post { streamSay(s) } } } catch (e: Exception) { problem = e.message.orEmpty(); null }
+            val streamed = reply != null && brain.streamedAll
             main.post {
                 busy = false
+                streamEnd()
+                if (streamed) return@post
                 if (reply == null) {
                     if (brain.lastError.contains("credit", true)) speak("Bone, I'm out of credit. Top up the Claude account in the Console and I'll be back.")
                     else {
@@ -409,6 +413,7 @@ class MainActivity : Activity() {
     }
 
     private fun speak(text: String, voiceOverride: String? = null) {
+        streamEnd()
         caption(text)
         try { recognizer?.cancel() } catch (e: Exception) {}
         listening = false
@@ -436,6 +441,58 @@ class MainActivity : Activity() {
             main.post { if (token == speakToken) { synthDone = true; if (!playingNow && playQueue.isEmpty()) finishTalking() } }
         }
     }
+
+    // ----- speaking while the answer is still coming in -----
+    private var streamQ: java.util.concurrent.LinkedBlockingQueue<String>? = null
+    private val streamStop = "\u0000end"
+    private var clipNo = 0
+
+    private fun synthPart(part: String, studio: Boolean, voiceOverride: String? = null): java.io.File? {
+        val name = "say" + (clipNo++ % 12)
+        return if (studio) (speaker.synthFal(part, voiceOverride ?: store.studioVoice, name)
+            ?: run { val why = speaker.lastError; if (store.geminiKey.isNotBlank()) speaker.synth(part, store.naturalVoice, name).also { speaker.lastError = why } else null })
+        else speaker.synth(part, voiceOverride ?: store.naturalVoice, name)
+    }
+
+    /** Called with each sentence as Claude writes it. The first one starts her talking right away. */
+    private fun streamSay(s: String) {
+        var q = streamQ
+        if (q == null) {
+            caption(s)
+            try { recognizer?.cancel() } catch (e: Exception) {}
+            listening = false
+            muteBeeps(false)
+            speaking = true
+            val token = ++speakToken
+            playQueue.clear(); playingNow = false
+            try { player?.release() } catch (e: Exception) {}; player = null
+            tts?.stop()
+            val studio = store.voiceMode == "studio" && store.falKey.isNotBlank()
+            val natural = studio || (store.voiceMode == "natural" && store.geminiKey.isNotBlank())
+            synthDone = false
+            val queue = java.util.concurrent.LinkedBlockingQueue<String>()
+            q = queue; streamQ = queue
+            thread {
+                var failed = false
+                while (true) {
+                    val first = try { queue.poll(90, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { null } ?: break
+                    if (token != speakToken || first == streamStop) break
+                    // grab anything else that's already waiting, so fewer voice requests
+                    val sb = StringBuilder(first); var ended = false
+                    while (true) { val more = queue.poll() ?: break; if (more == streamStop) { ended = true; break }; sb.append(' ').append(more) }
+                    val part = sb.toString()
+                    val f = if (!natural || failed) null else synthPart(part, studio)
+                    if (natural && f == null && !failed) { failed = true; voiceProblem = speaker.lastError } else if (f != null) voiceProblem = ""
+                    main.post { if (token == speakToken) { playQueue.add(f ?: part); if (!playingNow) playNext() } }
+                    if (ended) break
+                }
+                main.post { if (token == speakToken) { synthDone = true; if (!playingNow && playQueue.isEmpty()) finishTalking() } }
+            }
+        }
+        q.put(s)
+    }
+
+    private fun streamEnd() { streamQ?.put(streamStop); streamQ = null }
 
     /** Plays the next piece, or finishes if everything has been said. */
     private fun playNext() {
