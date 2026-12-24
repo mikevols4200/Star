@@ -339,8 +339,34 @@ class Tools(
     }
 
     // ---------------- web search (Google Search through the free Gemini key) ----------------
+    /** Web search through Claude (paid key): reliable, and it answers in words instead of opening a page. */
+    private fun claudeSearch(query: String): String? {
+        val now = java.text.SimpleDateFormat("EEEE, MMMM d, yyyy, h:mm a", java.util.Locale.US).format(java.util.Date())
+        val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 600)
+            .put("tools", JSONArray().put(JSONObject().put("type", "web_search_20250305").put("name", "web_search").put("max_uses", 2)
+                .put("user_location", JSONObject().put("type", "approximate").put("timezone", "America/Chicago").put("country", "US"))))
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content",
+                "Search the web and answer briefly and plainly, in a few spoken sentences, with the key facts and numbers. No links, no markdown. It is now $now, US Central time. Question: $query")))
+        return try {
+            val c = java.net.URL("https://api.anthropic.com/v1/messages").openConnection() as java.net.HttpURLConnection
+            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 45000; c.doOutput = true
+            c.setRequestProperty("content-type", "application/json"); c.setRequestProperty("x-api-key", store.apiKey)
+            c.setRequestProperty("anthropic-version", "2023-06-01")
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            if (c.responseCode !in 200..299) return null
+            val content = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("content")
+            val sb = StringBuilder()
+            for (i in 0 until content.length()) content.getJSONObject(i).let { if (it.optString("type") == "text") sb.append(it.getString("text")) }
+            sb.toString().trim().ifBlank { null }
+        } catch (e: Exception) { null }
+    }
+
     private fun webSearch(query: String): String {
-        if (store.geminiKey.isBlank()) return "Web search needs the free Google key in settings."
+        if (store.apiKey.isNotBlank()) {
+            claudeSearch(query)?.let { return "Search result (say the answer, don't open anything): $it" }
+            if (store.geminiKey.isBlank()) return "The search didn't go through. Tell Bone in a few words and offer to try again or pull it up on screen."
+        }
+        if (store.geminiKey.isBlank()) return "Web search needs a key in settings."
         val models = (listOfNotNull(store.geminiModel) + listOf("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.6-flash", "gemini-flash-latest")).distinct()
         val now = java.text.SimpleDateFormat("EEEE, MMMM d, yyyy, h:mm a", java.util.Locale.US).format(java.util.Date())
         val body = JSONObject()
@@ -375,9 +401,7 @@ class Tools(
             } catch (e: java.net.SocketTimeoutException) { problem = "Search took too long." }
               catch (e: java.io.IOException) { return "I can't reach the internet right now." }
         }
-        // Couldn't search in the background: put Google results on the screen instead so Bone still sees them.
-        showOnScreen(query, "web")
-        return "Background search failed ($problem), so I put Google's results on the screen instead. Tell Bone they're on screen, in a few words. Don't mention limits."
+        return "The search didn't go through ($problem). Tell Bone in a few words and offer to pull it up on screen. Don't open anything unless he says yes."
     }
 
     private fun showOnScreen(what: String, kind: String): String {

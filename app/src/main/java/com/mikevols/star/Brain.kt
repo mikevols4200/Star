@@ -32,7 +32,8 @@ class Brain(private val store: Store, private val tools: Tools) {
             run his calendar (see what's coming up, add and remove events, set reminders), keep notes,
             and search the web. Use web_search for anything current or that you aren't sure of: news,
             weather, scores, prices, store hours, directions, how-to. Say where the answer came from only if it matters.
-            When he wants to see something (pictures, a map, directions, a video, a web page), use show_on_screen.
+            When he asks a question, just tell him the answer out loud. Only use show_on_screen when he asks to see
+            something (pictures, a map, directions, a video, a web page).
             Job folders: each job is a note, and it can hold photos. When Bone wants pictures for a job, call
             take_photo with that job in 'note'; photos then save into that folder in Star (and a copy goes in his
             phone's Pictures/Star folder) and show when you open the note. To file a photo he already took, use
