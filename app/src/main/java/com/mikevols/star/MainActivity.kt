@@ -221,7 +221,7 @@ class MainActivity : Activity() {
     private var awake = false          // next thing heard is for her, no "Hey Star" needed
     private var resumed = false
     private var lastHeard = 0L
-    private val wake = Regex("""(^|\b(hey|hi|hello|okay|ok|yo|a|hay)\s+)(star|starr|stars|starz)\b[,.!?]?\s*""", RegexOption.IGNORE_CASE)
+    private val wake = Regex("""(^|\b(hey|hi|hello|okay|ok|yo|a|hay)\s+)(star|starr|stars|starz|starts|stah|sta|stor|store|stark)\b[,.!?]?\s*""", RegexOption.IGNORE_CASE)
     private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
     private var muted = false
 
@@ -285,6 +285,8 @@ class MainActivity : Activity() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)   // Google's online recognizer hears better
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
@@ -304,7 +306,8 @@ class MainActivity : Activity() {
         override fun onEndOfSpeech() {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
         override fun onPartialResults(partialResults: Bundle?) {
-            val heard = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            val all = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+            val heard = all.firstOrNull { wake.containsMatchIn(it) } ?: all.firstOrNull().orEmpty()
             if (heard.isBlank()) return
             if (awake) caption(heard, true)
             else if (wake.containsMatchIn(heard)) { setMode("listening"); caption(heard, true) }
@@ -327,7 +330,9 @@ class MainActivity : Activity() {
         }
         override fun onResults(results: Bundle?) {
             listening = false
-            val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+            // Better ears: look at all of the phone's guesses, and if any of them has her name, use that one.
+            val guesses = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().map { it.trim() }.filter { it.isNotBlank() }
+            val heard = (if (!awake) guesses.firstOrNull { wake.containsMatchIn(it) } else null) ?: guesses.firstOrNull().orEmpty()
             if (heard.isBlank()) { listenSoon(150); return }
             if (!awake) {
                 val m = wake.find(heard)
