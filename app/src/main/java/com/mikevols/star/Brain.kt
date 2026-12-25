@@ -76,9 +76,10 @@ class Brain(private val store: Store, private val tools: Tools) {
     private fun memoryText() = store.memory.joinToString("\n") { "- " + it }
 
     /** Returns the words Star should say. Runs on a background thread. */
+    @Synchronized   // one question at a time, even when he cuts in with the next one
     fun ask(said: String, photo: ByteArray? = null, onSpeak: ((String) -> Unit)? = null): String =
         // The paid Claude key wins when it's there; the free Google key still does her voice and web search.
-        try { tools.turn++; if (store.apiKey.isNotBlank()) askClaude(said, photo, onSpeak) else askGemini(said, photo) }
+        try { cutOff = false; tools.turn++; if (store.apiKey.isNotBlank()) askClaude(said, photo, onSpeak) else askGemini(said, photo) }
         finally { if (photo != null) dropPhotos() }
 
     /** Photos are big; once answered, keep just a note that there was one. */
@@ -98,6 +99,8 @@ class Brain(private val store: Store, private val tools: Tools) {
     // ================= Claude =================
     /** True if the last Claude answer was already spoken piece by piece while it streamed in. */
     var streamedAll = false
+    /** Set when Bone cuts in: whatever she hasn't done yet (like sending a text) doesn't get done. */
+    @Volatile var cutOff = false
     private var canRetry = false
 
     private fun askClaude(said: String, photo: ByteArray? = null, onSpeak: ((String) -> Unit)? = null): String {
@@ -136,11 +139,12 @@ class Brain(private val store: Store, private val tools: Tools) {
                     for (i in 0 until content.length()) {
                         val block = content.getJSONObject(i)
                         if (block.optString("type") != "tool_use") continue
-                        val out = tools.run(block.getString("name"), block.optJSONObject("input") ?: JSONObject())
+                        val out = if (cutOff) "Not done. Bone cut in first." else tools.run(block.getString("name"), block.optJSONObject("input") ?: JSONObject())
                         did.append(block.getString("name")).append(": ").append(out.take(200)).append("\n")
                         results.put(JSONObject().put("type", "tool_result").put("tool_use_id", block.getString("id")).put("content", out))
                     }
                     history.put(JSONObject().put("role", "user").put("content", results))
+                    if (cutOff) { history.put(JSONObject().put("role", "assistant").put("content", "(Stopped there because Bone cut in.)")); return "" }
                     return@repeat
                 }
                 if (stop == "pause_turn") {   // Claude's own search paused; keep going
@@ -371,7 +375,7 @@ class Brain(private val store: Store, private val tools: Tools) {
             val replies = JSONArray()
             for (p in calls) {
                 val fc = p.getJSONObject("functionCall")
-                val out = tools.run(fc.getString("name"), fc.optJSONObject("args") ?: JSONObject())
+                val out = if (cutOff) "Not done. Bone cut in first." else tools.run(fc.getString("name"), fc.optJSONObject("args") ?: JSONObject())
                 val fr = JSONObject().put("name", fc.getString("name")).put("response", JSONObject().put("result", out))
                 if (fc.has("id")) fr.put("id", fc.getString("id"))
                 replies.put(JSONObject().put("functionResponse", fr))

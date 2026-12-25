@@ -7,8 +7,8 @@ import org.json.JSONObject
 import java.net.InetSocketAddress
 
 class Store { var apiKey = "k"; var geminiKey = ""; var geminiModel: String? = null; var city = "Niceville"; var region = "Florida"; var memory = listOf("Likes it short.") }
-class Tools { var turn = 0; val definitions = JSONArray(); var runs = 0
-    fun run(name: String, input: JSONObject): String { runs++; return "Text sent to Joe." } }
+class Tools { var turn = 0; val definitions = JSONArray(); var runs = 0; var onRun = {}
+    fun run(name: String, input: JSONObject): String { runs++; onRun(); return "Text sent to Joe." } }
 
 val script = ArrayDeque<Pair<Int, String>>()
 val asked = mutableListOf<JSONObject>()
@@ -73,5 +73,11 @@ fun main() {
     check("normal tool use", b.ask("text Joe again") == "Sent it." && tools.runs == 2)
     script += reply("end_turn", text("Yep."))
     check("chat continues after a tool", b.ask("ok") == "Yep." && "tool_result" in asked.last().toString())
+
+    script += reply("tool_use", TOOL, TOOL.replace("t1", "t2")); tools.onRun = { b.cutOff = true }
+    check("cutting in stops what she hasn't done yet", b.ask("text everybody") == "" && tools.runs == 3)
+    tools.onRun = {}; script += reply("end_turn", text("Okay."))
+    val z = b.ask("wait")
+    check("chat still works after he cuts in", z == "Okay." && "Not done" in asked.last().toString())
     println("All good."); srv.stop(0); kotlin.system.exitProcess(0)
 }
