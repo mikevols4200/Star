@@ -26,12 +26,18 @@ class Brain(private val store: Store, private val tools: Tools) {
             no "I'm here to help", no "Anything else I can help with?". Still get the job done first.
             You're his everyday assistant, not a work tracker. Never bring up jobs, job folders, notes, materials or
             anything from memory unless he asks about it. When he just says hi or asks how you are, answer like a
-            friend would and ask what he needs. Keep spoken answers short: one to three sentences unless he asks for more.
+            friend would, and don't ask what he wants or needs; he'll tell you. Keep spoken answers short: one to three sentences unless he asks for more.
 
             You can read and send text messages, make phone calls, look up contacts, set alarms and timers,
             run his calendar (see what's coming up, add and remove events, set reminders), keep notes,
             and search the web. Use web_search for anything current or that you aren't sure of: news,
             weather, scores, prices, store hours, directions, how-to. Say where the answer came from only if it matters.
+            Before you look something up, say a few words first, like "Hang on, checking."
+            Say times and numbers the way a person would: "at the close" or "about two fifteen", never hours,
+            minutes and seconds. Round big numbers unless he wants them exact.
+            His words come through a phone's speech-to-text, so guess past small mishearings instead of picking at them.
+            The app itself greets him on holidays; if he wishes you a happy one, say it back.
+            Never answer with just "Done"; say what you did.
             When he asks a question, just tell him the answer out loud. Only use show_on_screen when he asks to see
             something (pictures, a map, directions, a video, a web page).
             Job folders: each job is a note, and it can hold photos. When Bone wants pictures for a job, call
@@ -92,10 +98,14 @@ class Brain(private val store: Store, private val tools: Tools) {
     // ================= Claude =================
     /** True if the last Claude answer was already spoken piece by piece while it streamed in. */
     var streamedAll = false
+    private var canRetry = false
 
     private fun askClaude(said: String, photo: ByteArray? = null, onSpeak: ((String) -> Unit)? = null): String {
         streamedAll = false
         var spokeAny = false
+        tidyClaude()
+        val before = history.length()
+        val did = StringBuilder()          // what the tools really did, in case the connection drops halfway
         if (photo == null) history.put(JSONObject().put("role", "user").put("content", said))
         else history.put(JSONObject().put("role", "user").put("content", JSONArray()
             .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg")
@@ -103,47 +113,83 @@ class Brain(private val store: Store, private val tools: Tools) {
             .put(JSONObject().put("type", "text").put("text", said))))
         // One system prompt for the whole turn: Claude's thinking blocks are tied to it, and the clock in it changes.
         val sys = systemPrompt()
-        repeat(8) {
-            var spokeNow = false
-            val speaker = Sentences { s -> spokeAny = true; spokeNow = true; onSpeak?.invoke(s) }
-            var resp = callClaude(sys, if (onSpeak != null) speaker else null)
-            if (resp == null && lastError.contains("thinking", true)) { stripThinking(); resp = callClaude(sys, if (onSpeak != null && !spokeAny) speaker else null) }
-            speaker.flush()
-            if (resp == null) { history.remove(history.length() - 1); stripThinking(); throw Exception("no answer") }
-            val content = resp.getJSONArray("content")
-            history.put(JSONObject().put("role", "assistant").put("content", content))
-            if (resp.optString("stop_reason") == "pause_turn") return@repeat   // Claude's own search paused; keep going
-            if (resp.optString("stop_reason") != "tool_use") {
-                stripThinking()
+        var tries = 0
+        try {
+            repeat(12) {
+                var spokeNow = false
+                val speaker = if (onSpeak == null) null else Sentences { s -> spokeAny = true; spokeNow = true; onSpeak(s) }
+                val resp = try { callClaude(sys, speaker) } catch (e: java.io.IOException) {
+                    lastError = if (e is java.net.SocketTimeoutException) "Claude took too long to answer." else "I can't reach the internet right now."
+                    canRetry = true; null
+                }
+                speaker?.flush()
+                if (resp == null) {
+                    // One quiet second try, but never if she already started talking (she'd repeat herself).
+                    if (canRetry && !spokeNow && tries++ < 1) { Thread.sleep(700); return@repeat }
+                    throw Exception(lastError.ifBlank { "no answer" })
+                }
+                val content = resp.getJSONArray("content")
+                val stop = resp.optString("stop_reason")
+                if (stop == "tool_use") {
+                    history.put(JSONObject().put("role", "assistant").put("content", content))
+                    val results = JSONArray()
+                    for (i in 0 until content.length()) {
+                        val block = content.getJSONObject(i)
+                        if (block.optString("type") != "tool_use") continue
+                        val out = tools.run(block.getString("name"), block.optJSONObject("input") ?: JSONObject())
+                        did.append(block.getString("name")).append(": ").append(out.take(200)).append("\n")
+                        results.put(JSONObject().put("type", "tool_result").put("tool_use_id", block.getString("id")).put("content", out))
+                    }
+                    history.put(JSONObject().put("role", "user").put("content", results))
+                    return@repeat
+                }
+                if (stop == "pause_turn") {   // Claude's own search paused; keep going
+                    history.put(JSONObject().put("role", "assistant").put("content", content)); return@repeat
+                }
+                val sb = StringBuilder()
+                for (i in 0 until content.length()) content.getJSONObject(i).let { if (it.optString("type") == "text") sb.append(it.optString("text")) }
+                val words = sb.toString().trim()
+                if (words.isEmpty()) {
+                    // Blank answer. Never read it out or remember it: ask again, then say so honestly.
+                    if (stop == "refusal") { lastError = "I can't help with that one."; throw Exception(lastError) }
+                    if (tries++ < 2) return@repeat
+                    lastError = "The brain came back blank ($stop)."
+                    throw Exception("It came back blank. Ask me again.")
+                }
+                history.put(JSONObject().put("role", "assistant").put("content", words))
+                tidyClaude()
                 trimClaude()
                 streamedAll = spokeNow
-                val sb = StringBuilder()
-                for (i in 0 until content.length()) content.getJSONObject(i).let { if (it.optString("type") == "text") sb.append(it.getString("text")) }
-                return sb.toString().trim().ifBlank { "Done." }
+                return words
             }
-            val results = JSONArray()
-            for (i in 0 until content.length()) {
-                val block = content.getJSONObject(i)
-                if (block.optString("type") != "tool_use") continue
-                val out = tools.run(block.getString("name"), block.optJSONObject("input") ?: JSONObject())
-                results.put(JSONObject().put("type", "tool_result").put("tool_use_id", block.getString("id")).put("content", out))
+            throw Exception("That took more steps than I can manage at once. Try asking a bit more simply.")
+        } catch (e: Exception) {
+            // Put the chat back how it was. A half-finished turn left in here makes every later question fail too.
+            while (history.length() > before) history.remove(history.length() - 1)
+            if (did.isNotEmpty()) {
+                history.put(JSONObject().put("role", "user").put("content", said))
+                history.put(JSONObject().put("role", "assistant").put("content", "(The connection dropped before I could answer, but this was already done, so don't repeat it:\n$did)"))
             }
-            history.put(JSONObject().put("role", "user").put("content", results))
+            throw e
         }
-        trimClaude()
-        return "That took more steps than I can manage at once. Try asking a bit more simply."
     }
 
-    /** Old thinking blocks can't be re-sent once the system prompt has changed, and they aren't needed after a turn ends. */
-    private fun stripThinking() {
-        for (i in 0 until history.length()) {
+    /**
+     * Cleans up finished turns: drops old thinking (it can't be re-sent once the clock in the prompt changes) and the
+     * raw web pages from past searches. Those pages are huge, and re-sending them made every later answer slower and dearer.
+     */
+    private fun tidyClaude() {
+        val drop = setOf("thinking", "redacted_thinking", "server_tool_use", "web_search_tool_result")
+        for (i in history.length() - 1 downTo 0) {
             val m = history.getJSONObject(i)
             val c = m.opt("content") as? JSONArray ?: continue
             if (m.optString("role") != "assistant") continue
             val keep = JSONArray()
-            for (j in 0 until c.length()) { val blk = c.getJSONObject(j); val t = blk.optString("type"); if (t != "thinking" && t != "redacted_thinking") keep.put(blk) }
-            if (keep.length() == 0) keep.put(JSONObject().put("type", "text").put("text", "..."))
-            m.put("content", keep)
+            for (j in 0 until c.length()) {
+                val blk = c.getJSONObject(j); val t = blk.optString("type")
+                if (t !in drop && !(t == "text" && blk.optString("text").isBlank())) keep.put(blk)
+            }
+            if (keep.length() == 0) history.remove(i) else m.put("content", keep)
         }
     }
 
@@ -200,18 +246,22 @@ class Brain(private val store: Store, private val tools: Tools) {
         } else sysArr.put(JSONObject().put("type", "text").put("text", sys))
         val body = JSONObject()
             .put("model", "claude-haiku-5-5")
-            .put("max_tokens", 600)
+            // Haiku 5.5 thinks before it talks, and that thinking counts against max_tokens. At 600 it could use the lot
+            // and send back no words at all. Low effort keeps it quick; the bigger limit is only a ceiling, not a cost.
+            .put("max_tokens", 4000)
+            .put("output_config", JSONObject().put("effort", "low"))
             .put("system", sysArr)
             .put("tools", claudeTools())
             .put("messages", history)
             .put("stream", true)
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 60000; c.doOutput = true
+        c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 30000; c.doOutput = true
         c.setRequestProperty("content-type", "application/json")
         c.setRequestProperty("x-api-key", store.apiKey)
         c.setRequestProperty("anthropic-version", "2023-06-01")
         c.outputStream.use { it.write(body.toString().toByteArray()) }
         val code = c.responseCode
+        canRetry = code == 429 || code >= 500
         if (code !in 200..299) {
             val msg = try { JSONObject(c.errorStream.bufferedReader().readText()).getJSONObject("error").optString("message") } catch (e: Exception) { "" }
             lastError = when (code) {
@@ -253,7 +303,7 @@ class Brain(private val store: Store, private val tools: Tools) {
                         blocks[i]?.remove("citations")
                     }
                     "message_delta" -> ev.optJSONObject("delta")?.optString("stop_reason")?.let { if (it.isNotBlank() && it != "null") stop = it }
-                    "error" -> { lastError = "Claude: " + ev.optJSONObject("error")?.optString("message"); return null }
+                    "error" -> { canRetry = true; lastError = "Claude: " + ev.optJSONObject("error")?.optString("message"); return null }
                 }
             }
         }
@@ -294,21 +344,30 @@ class Brain(private val store: Store, private val tools: Tools) {
         val first = JSONArray().put(JSONObject().put("text", said))
         if (photo != null) first.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg")
             .put("data", android.util.Base64.encodeToString(photo, android.util.Base64.NO_WRAP))))
+        val before = gHistory.length()
+        fun undo() { while (gHistory.length() > before) gHistory.remove(gHistory.length() - 1) }
         gHistory.put(JSONObject().put("role", "user").put("parts", first))
-        repeat(8) {
-            val resp = callGemini() ?: run { gHistory.remove(gHistory.length() - 1); throw Exception(lastError.ifBlank { "no answer" }) }
+        var blanks = 0
+        repeat(10) {
+            val resp = callGemini() ?: run { undo(); throw Exception(lastError.ifBlank { "no answer" }) }
             val cand = resp.optJSONArray("candidates")?.optJSONObject(0)
-            val content = cand?.optJSONObject("content") ?: JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", "Sorry, I lost my train of thought.")))
+            val content = cand?.optJSONObject("content") ?: JSONObject()
             if (!content.has("role")) content.put("role", "model")
             val parts = content.optJSONArray("parts") ?: JSONArray()
-            gHistory.put(content)
             val calls = (0 until parts.length()).map { parts.getJSONObject(it) }.filter { it.has("functionCall") }
             if (calls.isEmpty()) {
-                trimGemini()
                 val sb = StringBuilder()
                 for (i in 0 until parts.length()) parts.getJSONObject(i).let { if (it.has("text") && !it.optBoolean("thought")) sb.append(it.getString("text")) }
-                return sb.toString().trim().ifBlank { "Done." }
+                val words = sb.toString().trim()
+                if (words.isEmpty()) {
+                    if (blanks++ < 2) return@repeat
+                    lastError = "The brain came back blank."; undo(); throw Exception("It came back blank. Ask me again.")
+                }
+                gHistory.put(content)
+                trimGemini()
+                return words
             }
+            gHistory.put(content)
             val replies = JSONArray()
             for (p in calls) {
                 val fc = p.getJSONObject("functionCall")
@@ -344,7 +403,7 @@ class Brain(private val store: Store, private val tools: Tools) {
                 attempt++
                 val left = deadline - System.currentTimeMillis()
                 if (left < 3000) { lastError = "Google took too long to answer. Try again."; return null }
-                val gen = JSONObject().put("maxOutputTokens", 1024)
+                val gen = JSONObject().put("maxOutputTokens", 4096)
                 // Keep the brain's "thinking" short so answers come back quickly.
                 if (thinkingCfgOk) gen.put("thinkingConfig", JSONObject().put("thinkingLevel", "low"))
                 val body = JSONObject()

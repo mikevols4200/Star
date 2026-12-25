@@ -1,0 +1,8 @@
+#!/bin/bash
+# Tests Star's brain without a phone. Needs kotlinc and curl.
+set -e
+cd "$(dirname "$0")"; T=$(mktemp -d)
+curl -fsSL -o "$T/json.jar" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
+sed 's#https://api.anthropic.com/v1/messages#http://127.0.0.1:8099/v1/messages#' ../app/src/main/java/com/mikevols/star/Brain.kt > "$T/Brain.kt"
+kotlinc -nowarn -cp "$T/json.jar" "$T/Brain.kt" BrainTest.kt Base64.kt -include-runtime -d "$T/t.jar"
+java -cp "$T/t.jar:$T/json.jar" com.mikevols.star.BrainTestKt

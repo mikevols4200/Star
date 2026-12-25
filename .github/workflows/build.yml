@@ -2,7 +2,7 @@ name: Build Star
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, star-* ]   # star-* branches only check that it builds
   workflow_dispatch:
 
 permissions:
@@ -23,6 +23,9 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Test the brain
+        run: which kotlinc && test/run.sh
+
       - name: Build the app
         run: gradle assembleDebug --no-daemon
 
@@ -30,6 +33,7 @@ jobs:
         run: cp app/build/outputs/apk/debug/app-debug.apk Star.apk
 
       - name: Put it on the Releases page
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}

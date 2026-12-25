@@ -40,13 +40,16 @@ class Speaker(private val ctx: Context, private val store: Store) {
 
     private var workingModel: String? = null
     private var useInteractions = true
+    /** After Google's voice fails, use the phone's voice for a few minutes instead of making Bone wait on every answer. */
+    private var restUntil = 0L
+    fun tryAgainNow() { restUntil = 0L }
 
     /** Studio voice through fal.ai (Inworld TTS-1.5 Max): the most human-sounding one, about a penny per 1,000 letters. */
     fun synthFal(text: String, voice: String = store.studioVoice, name: String = "say"): File? {
         if (store.falKey.isBlank()) { lastError = "No fal key saved."; return null }
         return try {
             val c = java.net.URL("https://fal.run/fal-ai/inworld-tts").openConnection() as java.net.HttpURLConnection
-            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 40000; c.doOutput = true
+            c.requestMethod = "POST"; c.connectTimeout = 6000; c.readTimeout = 10000 + text.length * 10; c.doOutput = true
             c.setRequestProperty("Authorization", "Key " + store.falKey)
             c.setRequestProperty("Content-Type", "application/json")
             val body = org.json.JSONObject().put("text", text.take(1900)).put("voice", voice).put("sample_rate_hertz", 24000)
@@ -59,7 +62,7 @@ class Speaker(private val ctx: Context, private val store: Store) {
             }
             val url = org.json.JSONObject(c.inputStream.bufferedReader().readText()).getJSONObject("audio").getString("url")
             val f = File(ctx.cacheDir, "$name.wav")
-            java.net.URL(url).openStream().use { inp -> f.outputStream().use { inp.copyTo(it) } }
+            java.net.URL(url).openConnection().apply { connectTimeout = 6000; readTimeout = 10000 }.getInputStream().use { inp -> f.outputStream().use { inp.copyTo(it) } }
             lastError = ""; f
         } catch (e: Exception) { lastError = "fal voice: ${e.javaClass.simpleName}"; null }
     }
@@ -78,12 +81,16 @@ class Speaker(private val ctx: Context, private val store: Store) {
 
     fun synth(text: String, voice: String = store.naturalVoice, name: String = "say"): File? {
         if (store.geminiKey.isBlank()) { lastError = "No Google key saved."; return null }
+        val now = System.currentTimeMillis()
+        if (now < restUntil) { if (lastError.isBlank()) lastError = "Google's voice is resting after a problem"; return null }
+        giveUpAt = now + 8000 + text.length * 25L
         val models = (listOfNotNull(workingModel) + TTS_MODELS).distinct()
         for (model in models) {
             val audio = (if (useInteractions) tryInteractions(model, text, voice) else null) ?: tryGenerate(model, text, voice)
             if (audio != null) { workingModel = model; return toWavFile(audio, name) }
-            if (lastError.startsWith("limit") || lastError.startsWith("key")) return null
+            if (lastError.startsWith("limit") || lastError.startsWith("key") || giveUpAt - System.currentTimeMillis() < 1500) break
         }
+        restUntil = System.currentTimeMillis() + 5 * 60_000L
         return null
     }
 
@@ -109,9 +116,11 @@ class Speaker(private val ctx: Context, private val store: Store) {
         return post("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent", body, interactions = false)
     }
 
+    private var giveUpAt = 0L
+
     private fun post(url: String, body: JSONObject, interactions: Boolean): ByteArray? = try {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 25000; c.doOutput = true
+        c.requestMethod = "POST"; c.connectTimeout = 5000; c.readTimeout = (giveUpAt - System.currentTimeMillis()).coerceAtLeast(1000).toInt(); c.doOutput = true
         c.setRequestProperty("content-type", "application/json")
         c.setRequestProperty("x-goog-api-key", store.geminiKey)
         c.outputStream.use { it.write(body.toString().toByteArray()) }

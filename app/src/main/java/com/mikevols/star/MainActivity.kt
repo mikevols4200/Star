@@ -138,7 +138,7 @@ class MainActivity : Activity() {
             tools.showNoteNow(key)
         }
         @JavascriptInterface fun settingsShown(open: Boolean) = main.post {
-            settingsOpen = open
+            settingsOpen = open; heldWords = ""; holds = 0
             if (open) { try { recognizer?.cancel() } catch (e: Exception) {}; listening = false; muteBeeps(false) } else listenSoon(300)
         }
 
@@ -222,6 +222,8 @@ class MainActivity : Activity() {
     private var resumed = false
     private var lastHeard = 0L
     private val wake = Regex("""(^|\b(hey|hi|hello|okay|ok|yo|a|hay)\s+)(star|starr|stars|starz|starts|stah|sta|stor|store|stark)\b[,.!?]?\s*""", RegexOption.IGNORE_CASE)
+    /** Her name at the very start only. Stripping it anywhere used to eat real words ("find a store near me"). */
+    private val nameFirst = Regex("""^((hey|hi|hello|okay|ok|yo|hay)\s+(star|starr|stars|starz|starts|stah|sta|stor|store|stark)|star)\b[,.!?]?\s*""", RegexOption.IGNORE_CASE)
     private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
     private var muted = false
 
@@ -244,7 +246,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         resumed = false
         try { player?.stop(); player?.release() } catch (e: Exception) {}
-        player = null; speaking = false
+        player = null; speaking = false; heldWords = ""; holds = 0
         main.removeCallbacksAndMessages(null)
         try { recognizer?.cancel() } catch (e: Exception) {}
         listening = false
@@ -288,12 +290,12 @@ class MainActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)   // Google's online recognizer hears better
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (awake) 1300L else 800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (awake) 1100L else 700L)
         }
         muteBeeps(true)
         listening = true
-        if (awake) { setMode("listening"); caption("I'm listening…", true) }
+        if (awake) { setMode("listening"); caption(heldWords.ifBlank { "I'm listening…" }, true) }
         else setMode("idle")
         try { recognizer?.startListening(intent) } catch (e: Exception) { listening = false; listenSoon(1000) }
     }
@@ -309,12 +311,15 @@ class MainActivity : Activity() {
             val all = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
             val heard = all.firstOrNull { wake.containsMatchIn(it) } ?: all.firstOrNull().orEmpty()
             if (heard.isBlank()) return
-            if (awake) caption(heard, true)
+            if (awake) caption("$heldWords $heard".trim(), true)
             else if (wake.containsMatchIn(heard)) { setMode("listening"); caption(heard, true) }
         }
         override fun onError(error: Int) {
             listening = false
             val quiet = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            if (heldWords.isNotBlank()) {   // he trailed off and left it there: go with what he said
+                val said = heldWords; heldWords = ""; ask(said); return
+            }
             if (quiet && awake && System.currentTimeMillis() - lastHeard > 9000) {
                 // Nothing said for a while after waking: go back to waiting for her name.
                 awake = false
@@ -341,18 +346,41 @@ class MainActivity : Activity() {
                 lastHeard = System.currentTimeMillis()
                 if (rest.length < 2) {                          // just "Hey Star"
                     awake = true
-                    speak(listOf("Hey Bone, how can I help you today?", "Hey, what's going on today?", "How you doing today, Bone?",
-                        "What's on your mind today?", "Hey Bone, what do you need?", "What's up, Bone?", "Yeah, Bone? What can I do for you?",
-                        "Hey there. What's going on?").random())
+                    speak(hello())
                     return
                 }
-                caption(rest, true); ask(rest); return
+                awake = true; hear(rest); return
             }
             lastHeard = System.currentTimeMillis()
-            val said = wake.replace(heard, "").trim().ifBlank { heard }
-            caption(said, true)
-            ask(said)
+            val said = nameFirst.replace(heard, "").trim().ifBlank { heard }
+            hear(said)
         }
+    }
+
+    // ----- not cutting Bone off -----
+    private var heldWords = ""
+    private var holds = 0
+    private val trailing = Regex("""\b(and|or|but|because|if|the|a|an|my|your|um|uh|can you|could you|will you|i want|i need|tell me)[,.…]?$""", RegexOption.IGNORE_CASE)
+
+    /** If what he said clearly isn't finished ("can you uh"), keep listening and join it to what comes next. */
+    private fun hear(said: String) {
+        val all = "$heldWords $said".trim()
+        caption(all, true)
+        if (holds < 3 && trailing.containsMatchIn(all)) { holds++; heldWords = all; listenSoon(50); return }
+        heldWords = ""; holds = 0
+        ask(all)
+    }
+
+    /** Short hello when he just says her name; holiday greeting once on the day. */
+    private fun hello(): String {
+        val today = java.text.SimpleDateFormat("MMdd", Locale.US).format(java.util.Date())
+        val holiday = mapOf("1225" to "Merry Christmas, Bone!", "1224" to "Merry Christmas Eve, Bone!", "0101" to "Happy New Year, Bone!",
+            "0317" to "Happy Saint Patrick's Day, Bone!", "0704" to "Happy Fourth, Bone!", "1031" to "Happy Halloween, Bone!")[today]
+        val prefs = getSharedPreferences("star_plain", MODE_PRIVATE)
+        if (holiday != null && prefs.getString("holidaySaid", "") != today) {
+            prefs.edit().putString("holidaySaid", today).apply(); return holiday
+        }
+        return listOf("Hey Bone.", "Yeah, Bone?", "What's up, Bone?", "Right here, Bone.", "Go ahead, Bone.").random()
     }
 
     // ---------- the brain ----------
@@ -435,6 +463,7 @@ class MainActivity : Activity() {
         if (!natural) { synthDone = true; playQueue.add(text); playNext(); return }
         synthDone = false
         val parts = chunks(text)
+        if (voiceOverride != null) speaker.tryAgainNow()
         thread {
             var failed = false
             parts.forEachIndexed { n, part ->
@@ -538,7 +567,8 @@ class MainActivity : Activity() {
 
     private fun phoneSpeak(text: String) {
         if (!ttsReady) { playNext(); return }
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "star-${System.currentTimeMillis()}")
+        val ok = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "star-${System.currentTimeMillis()}")
+        if (ok != TextToSpeech.SUCCESS) playNext()   // otherwise she'd wait forever for a voice that never started
     }
 
     private fun playFile(f: java.io.File) {
