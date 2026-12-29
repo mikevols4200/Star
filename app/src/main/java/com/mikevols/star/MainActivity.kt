@@ -137,9 +137,10 @@ class MainActivity : Activity() {
             store.removePhoto(key, android.net.Uri.parse(url).lastPathSegment ?: "")
             tools.showNoteNow(key)
         }
+        @JavascriptInterface fun saveNoteText(title: String, text: String) = tools.handEdit(title, text)
         @JavascriptInterface fun settingsShown(open: Boolean) = main.post {
             settingsOpen = open; clearTurn()
-            if (open) { try { recognizer?.cancel() } catch (e: Exception) {}; listening = false; muteBeeps(false) } else listenSoon(300)
+            if (open) { try { recognizer?.cancel() } catch (e: Exception) {}; ears.stop(); listening = false; muteBeeps(false) } else listenSoon(300)
         }
 
         @JavascriptInterface fun getSettings(): String {
@@ -153,6 +154,7 @@ class MainActivity : Activity() {
                 .put("accounts", accounts)
                 .put("memory", JSONArray(store.memory))
                 .put("build", build)
+                .put("timing", timing)
                 .put("lastError", listOf(brain.lastError, voiceProblem.let { if (it.isBlank()) "" else "voice: $it" }).filter { it.isNotBlank() }.joinToString(" · "))
                 .toString()
         }
@@ -246,7 +248,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         resumed = false
         try { player?.stop(); player?.release() } catch (e: Exception) {}
-        player = null; speaking = false; clearTurn()
+        player = null; speaking = false; ears.stop(); quieted = false; clearTurn()
         main.removeCallbacksAndMessages(null)
         try { recognizer?.cancel() } catch (e: Exception) {}
         listening = false
@@ -276,6 +278,7 @@ class MainActivity : Activity() {
 
     private fun listenNow() {
         if (!resumed || listening || settingsOpen) return   // she listens while she talks too, so he can cut in
+        if (speaking && earsWork) return                    // the Ears have the microphone while she's talking
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             caption("Star needs the microphone to hear you. Allow it in Settings, Apps, Star, Permissions."); return
         }
@@ -291,9 +294,10 @@ class MainActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)   // Google's online recognizer hears better
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (awake) 2000L else 800L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (awake) 1800L else 700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (awake) 1000L else 800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (awake) 900L else 700L)
         }
+        if (android.os.Build.VERSION.SDK_INT >= 33) putWords(intent)
         muteBeeps(true)
         listening = true
         overHer = speaking || busy
@@ -304,9 +308,17 @@ class MainActivity : Activity() {
         try { recognizer?.startListening(intent) } catch (e: Exception) { listening = false; listenSoon(1000) }
     }
 
+    /** Words to expect, so the phone hears them right: her name, his lists, the trade. */
+    @androidx.annotation.RequiresApi(33)
+    private fun putWords(i: Intent) {
+        val words = listOf("Star", "Hey Star", "Bone", store.city) + store.notes().keys().asSequence().toList().takeLast(30) +
+            listOf("two by four", "two by six", "plywood", "sheetrock", "drywall", "joint compound", "romex", "PVC", "PEX", "caulk", "screws", "studs", "joists", "OSB")
+        i.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(words))
+    }
+
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() { if (!speaking && !busy) { turn.began(now()); watchTurn() } }
+        override fun onBeginningOfSpeech() { if (awake) brain.warm(); if (!speaking && !busy) { turn.began(now()); watchTurn() } }
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
@@ -317,8 +329,8 @@ class MainActivity : Activity() {
             if (heard.isBlank()) return
             if (overHer) {
                 lastPartial = heard
-                val his = Overheard.his(heard, herWords, !speaking && !busy) ?: return
-                if (speaking || busy) interrupt()
+                val his = (if (quieted) heard else Overheard.his(heard, herWords, !speaking && !busy)) ?: return
+                gotWords()
                 turn.partial(his, now()); watchTurn()
                 caption(turn.text(), true)
             }
@@ -349,9 +361,9 @@ class MainActivity : Activity() {
             val heard = (if (!awake) guesses.firstOrNull { wake.containsMatchIn(it) } else null) ?: guesses.firstOrNull().orEmpty()
             if (heard.isBlank()) { turn.failed(now()); watchTurn(); listenSoon(150); return }
             if (overHer) {
-                val his = Overheard.his(heard, herWords, !speaking && !busy)
+                val his = if (quieted) heard else Overheard.his(heard, herWords, !speaking && !busy)
                 if (his == null) { turn.failed(now()); watchTurn(); listenSoon(100); return }     // just her own voice
-                if (speaking || busy) interrupt()
+                gotWords()
                 lastHeard = System.currentTimeMillis()
                 hear(nameFirst.replace(his, "").trim().ifBlank { his }); return
             }
@@ -368,6 +380,7 @@ class MainActivity : Activity() {
                 awake = true; hear(rest); return
             }
             lastHeard = System.currentTimeMillis()
+            guesses.getOrNull(1)?.let { if (it.split(' ').size > 2) otherGuess = it }
             val said = if (turn.fresh()) nameFirst.replace(heard, "").trim().ifBlank { heard } else heard
             hear(said)
         }
@@ -378,10 +391,79 @@ class MainActivity : Activity() {
     private var overHer = false         // this stretch of listening started while she was thinking or talking
     private var lastPartial = ""
     private var herWords = ""           // what she's saying, so she can tell his voice from her own
+    private var addedOn = false         // she hadn't started answering: he just wasn't finished
     private var cutIn = false           // he cut her off; the brain gets told
     private var askId = 0               // answers from an older question are dropped
     private val turnOver = Runnable { finishTurn() }
     private fun now() = android.os.SystemClock.elapsedRealtime()
+    private var otherGuess = ""         // the recognizer's second choice, in case the first one is wrong
+    private var timing = ""             // how long the last answer took, shown in settings
+    private var askedAt = 0L
+
+    // ----- hearing him over her own voice -----
+    private var earsWork = true
+    private var quieted = false         // she heard a voice and shut up; waiting to find out what he says
+    private var quietNo = 0
+    private val leftover = StringBuilder()  // what the brain sends meanwhile, in case it was only a noise
+    @Volatile private var clipLoud: DoubleArray? = null
+    @Volatile private var clipStart = 0L    // 0 = she isn't making a sound right now
+    private val ears by lazy { Ears(::herLevel, { main.post { heardVoice() } }, { main.post { earsWork = false; if (speaking) listenSoon(50) } }) }
+
+    /** How loud she is about now, allowing for the sound reaching the microphone a little late. */
+    private fun herLevel(): Double? {
+        val start = clipStart; if (start == 0L) return null
+        val loud = clipLoud ?: return -20.0         // unknown (the phone's own voice): call it steady
+        val at = ((now() - start) / 20).toInt()
+        var m = -100.0; for (i in maxOf(0, at - 20)..minOf(loud.size - 1, at + 5)) m = maxOf(m, loud[i])
+        return m
+    }
+
+    private fun startEars() {
+        if (ears.on) return
+        if (!earsWork) { listenSoon(100); return }
+        if (!resumed || settingsOpen || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        try { recognizer?.cancel() } catch (e: Exception) {}
+        listening = false
+        ears.start()
+    }
+
+    /** Somebody's talking over her. Go quiet at once; what he says next decides the rest. */
+    private fun heardVoice() {
+        if (!speaking) return
+        quieted = true; leftover.setLength(0); awake = true
+        lastHeard = System.currentTimeMillis()
+        hushVoice()
+        setMode("listening"); caption("Go ahead, Bone…", true)
+        listenSoon(30)
+        val q = ++quietNo
+        main.postDelayed({ if (quieted && q == quietNo && turn.isEmpty()) { ears.ear.falseAlarm(); onlyNoise(q) } }, 4000)
+    }
+
+    /** Nobody said anything, so it was a noise. Once the brain is finished, say whatever she still had coming. */
+    private fun onlyNoise(q: Int) {
+        if (!quieted || q != quietNo || !turn.isEmpty()) return
+        if (busy) { main.postDelayed({ onlyNoise(q) }, 500); return }
+        quieted = false
+        val rest = leftover.toString().trim(); leftover.setLength(0)
+        if (rest.isNotEmpty()) speak(rest) else cutIn = true       // he may not have heard it all
+    }
+
+    /** Real words from him while she was talking or thinking. */
+    private fun gotWords() {
+        if (quieted) { ears.ear.realVoice(); interrupt(); overHer = false }
+        else if (speaking || busy) interrupt()
+    }
+
+    private fun hushVoice() {
+        ears.stop(); clipStart = 0L
+        streamEnd()
+        speakToken++
+        playQueue.clear(); synthDone = true; playingNow = false
+        speaking = false
+        try { player?.release() } catch (e: Exception) {}
+        player = null
+        tts?.stop()
+    }
 
     private fun clearTurn() { turn.clear(); cutIn = false; main.removeCallbacks(turnOver) }
 
@@ -411,15 +493,12 @@ class MainActivity : Activity() {
     /** He's talking over her: stop talking (or thinking) at once and let him have the floor. */
     private fun interrupt() {
         askId++
-        brain.cutOff = true
+        addedOn = busy && !speaking && !quieted
+        brain.stop()
         cutIn = true; awake = true
-        streamEnd()
-        speakToken++
-        playQueue.clear(); synthDone = true; playingNow = false
-        speaking = false; busy = false
-        try { player?.release() } catch (e: Exception) {}
-        player = null
-        tts?.stop()
+        quieted = false; leftover.setLength(0)
+        hushVoice()
+        busy = false
         lastHeard = System.currentTimeMillis()
         setMode("listening")
     }
@@ -443,8 +522,11 @@ class MainActivity : Activity() {
         awake = true
         herWords = ""
         val id = ++askId
-        val told = if (cutIn) "(Bone cut in, so he may not have heard all of your last answer, and anything you hadn't done yet was stopped. Go with what he says now.) $said" else said
-        cutIn = false
+        quieted = false; leftover.setLength(0); askedAt = now()
+        val alt = otherGuess; otherGuess = ""
+        val told = (if (cutIn && addedOn) "(Bone wasn't finished. This goes with what he just said.) $said" else if (cutIn) "(Bone cut in, so he may not have heard all of your last answer, and anything you hadn't done yet was stopped. Go with what he says now.) $said" else said) +
+            if (alt.isNotBlank() && !alt.equals(said, true)) " (The phone may have misheard. It could also have been: \"$alt\")" else ""
+        cutIn = false; addedOn = false
         setMode("thinking")
         listenSoon(100)     // so he can add something or say "wait"
         val started = System.currentTimeMillis()
@@ -457,6 +539,7 @@ class MainActivity : Activity() {
                 if (id != askId) return@post        // he moved on
                 busy = false
                 streamEnd()
+                if (quieted) { if (!streamed) leftover.append(reply.orEmpty()); return@post }   // he may be talking; hold it
                 if (streamed) return@post
                 if (reply == null) {
                     if (brain.lastError.contains("credit", true)) speak("Bone, I'm out of credit. Top up the Claude account in the Console and I'll be back.")
@@ -512,7 +595,7 @@ class MainActivity : Activity() {
         clearTurn()
         herWords = text; overHer = true
         speaking = true
-        listenSoon(100)
+        startEars()
         val token = ++speakToken
         playQueue.clear(); playingNow = false
         try { player?.release() } catch (e: Exception) {}; player = null
@@ -541,6 +624,7 @@ class MainActivity : Activity() {
     private var streamQ: java.util.concurrent.LinkedBlockingQueue<String>? = null
     private val streamStop = "\u0000end"
     private var clipNo = 0
+    private var firstWords = 0L
 
     private fun synthPart(part: String, studio: Boolean, voiceOverride: String? = null): java.io.File? {
         val name = "say" + (clipNo++ % 12)
@@ -551,12 +635,14 @@ class MainActivity : Activity() {
 
     /** Called with each sentence as Claude writes it. The first one starts her talking right away. */
     private fun streamSay(s: String) {
+        if (quieted) { leftover.append(s).append(' '); return }
         var q = streamQ
         if (q == null) {
             caption(s)
             herWords = ""; overHer = true
             speaking = true
-            listenSoon(100)
+            firstWords = now()
+            startEars()
             val token = ++speakToken
             playQueue.clear(); playingNow = false
             try { player?.release() } catch (e: Exception) {}; player = null
@@ -618,6 +704,10 @@ class MainActivity : Activity() {
         val next = playQueue.removeFirstOrNull()
         if (next == null) { playingNow = false; if (synthDone) finishTalking(); return }
         playingNow = true
+        if (firstWords > 0 && askedAt > 0) {
+            timing = String.format(Locale.US, "Last answer: brain %.1f s, voice %.1f s", (firstWords - askedAt) / 1000.0, (now() - firstWords) / 1000.0); firstWords = 0
+        }
+        clipStart = 0L
         setMode("talking")
         when (next) {
             is java.io.File -> playFile(next)
@@ -627,6 +717,7 @@ class MainActivity : Activity() {
 
     private fun phoneSpeak(text: String) {
         if (!ttsReady) { playNext(); return }
+        clipLoud = null; clipStart = now()
         val ok = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "star-${System.currentTimeMillis()}")
         if (ok != TextToSpeech.SUCCESS) playNext()   // otherwise she'd wait forever for a voice that never started
     }
@@ -640,7 +731,9 @@ class MainActivity : Activity() {
             p.setOnCompletionListener { playNext() }
             p.setOnErrorListener { _, _, _ -> playNext(); true }
             p.prepare()
+            clipLoud = try { BargeIn.loudness(f.readBytes()) } catch (e: Exception) { null }
             p.start()
+            clipStart = now()
             // Lip movement: nudge the mouth a few times a second while she talks.
             val pulse = object : Runnable { override fun run() { if (player === p && p.isPlaying) { js("window.wordPulse && wordPulse()"); main.postDelayed(this, 220L + (Math.random() * 160).toLong()) } } }
             main.post(pulse)
@@ -650,11 +743,12 @@ class MainActivity : Activity() {
     private fun finishTalking() {
         if (falWarning.isNotBlank()) { val w = falWarning; falWarning = ""; speak(w); return }
         player = null
+        ears.stop(); clipStart = 0L
         playingNow = false
         speaking = false
         lastHeard = System.currentTimeMillis()
         setMode("idle")
-        if (busy) return            // more of the answer is still coming
+        if (busy) { listenSoon(100); return }   // more of the answer is still coming
         // Start listening fresh without her voice in it, unless he has already begun to answer.
         if (listening && Overheard.his(lastPartial, herWords, true) != null) return
         restart()

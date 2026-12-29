@@ -35,7 +35,13 @@ class Brain(private val store: Store, private val tools: Tools) {
             Before you look something up, say a few words first, like "Hang on, checking."
             Say times and numbers the way a person would: "at the close" or "about two fifteen", never hours,
             minutes and seconds. Round big numbers unless he wants them exact.
-            His words come through a phone's speech-to-text, so guess past small mishearings instead of picking at them.
+            His words come through a phone's speech-to-text, so work out what he most likely meant from what you've
+            been talking about and the building trade ("two by fours", "sheet rock", "romex"). Only ask if you truly can't tell.
+            Actually answer the question he asked, with the real number, name or choice. Use what was said earlier in the
+            conversation, and don't ask him for something you can look up or work out yourself.
+            Lists: when he gives you several things, put them all in with one add_to_note call, one item per line, then
+            confirm in a few words. Don't read a list back unless he asks; it's on his screen. He can also change a list by
+            hand on the screen, so call show_note when you need to know what's on it now.
             The app itself greets him on holidays; if he wishes you a happy one, say it back.
             Never answer with just "Done"; say what you did.
             When he asks a question, just tell him the answer out loud. Only use show_on_screen when he asks to see
@@ -101,11 +107,31 @@ class Brain(private val store: Store, private val tools: Tools) {
     var streamedAll = false
     /** Set when Bone cuts in: whatever she hasn't done yet (like sending a text) doesn't get done. */
     @Volatile var cutOff = false
+    @Volatile private var line: HttpURLConnection? = null
+
+    /** Bone cut in: hang up on the answer in progress, so his next question isn't stuck waiting behind it. */
+    fun stop() { cutOff = true; val c = line ?: return; kotlin.concurrent.thread { try { c.disconnect() } catch (e: Exception) {} } }
+
+    private var warmedAt = 0L
+    /** Opens the line to Claude while he's still talking, so the question goes out sooner. */
+    fun warm() {
+        val now = System.currentTimeMillis()
+        if (store.apiKey.isBlank() || now - warmedAt < 60_000) return
+        warmedAt = now
+        kotlin.concurrent.thread {
+            try {
+                val c = URL("https://api.anthropic.com/").openConnection() as HttpURLConnection
+                c.connectTimeout = 5000; c.readTimeout = 5000
+                (if (c.responseCode < 400) c.inputStream else c.errorStream)?.use { it.readBytes() }
+            } catch (e: Exception) {}
+        }
+    }
     private var canRetry = false
 
     private fun askClaude(said: String, photo: ByteArray? = null, onSpeak: ((String) -> Unit)? = null): String {
         streamedAll = false
-        var spokeAny = false
+        val aloud = StringBuilder()        // what she has said so far this turn
+        var smart = false                  // the quick brain handed this one to the sharper one
         tidyClaude()
         val before = history.length()
         val did = StringBuilder()          // what the tools really did, in case the connection drops halfway
@@ -120,12 +146,19 @@ class Brain(private val store: Store, private val tools: Tools) {
         try {
             repeat(12) {
                 var spokeNow = false
-                val speaker = if (onSpeak == null) null else Sentences { s -> spokeAny = true; spokeNow = true; onSpeak(s) }
-                val resp = try { callClaude(sys, speaker) } catch (e: java.io.IOException) {
+                val speaker = if (onSpeak == null) null else Sentences { s -> aloud.append(s).append(' '); spokeNow = true; onSpeak(s) }
+                val resp = try { callClaude(sys, speaker, smart) } catch (e: java.io.IOException) {
                     lastError = if (e is java.net.SocketTimeoutException) "Claude took too long to answer." else "I can't reach the internet right now."
                     canRetry = true; null
                 }
+                if (cutOff && (resp == null || resp.optString("stop_reason") != "tool_use")) {
+                    // Keep his words and what she got out, so he can carry on from there.
+                    val got = resp?.optJSONArray("content")?.let { c -> (0 until c.length()).joinToString("") { c.getJSONObject(it).optString("text") } }.orEmpty()
+                    history.put(JSONObject().put("role", "assistant").put("content", (aloud.toString().ifBlank { got }.trim() + " (Bone cut in here.)").trim()))
+                    lastError = ""; return ""
+                }
                 speaker?.flush()
+                if (resp == null && smart && !spokeNow) { smart = false; return@repeat }   // the sharper one is down: the quick one answers
                 if (resp == null) {
                     // One quiet second try, but never if she already started talking (she'd repeat herself).
                     if (canRetry && !spokeNow && tries++ < 1) { Thread.sleep(700); return@repeat }
@@ -139,7 +172,9 @@ class Brain(private val store: Store, private val tools: Tools) {
                     for (i in 0 until content.length()) {
                         val block = content.getJSONObject(i)
                         if (block.optString("type") != "tool_use") continue
-                        val out = if (cutOff) "Not done. Bone cut in first." else tools.run(block.getString("name"), block.optJSONObject("input") ?: JSONObject())
+                        val out = if (cutOff) "Not done. Bone cut in first."
+                            else if (block.getString("name") == "think_harder") { smart = true; "Now work it out properly and give him the answer, spoken style. Don't call think_harder again." }
+                            else tools.run(block.getString("name"), block.optJSONObject("input") ?: JSONObject())
                         did.append(block.getString("name")).append(": ").append(out.take(200)).append("\n")
                         results.put(JSONObject().put("type", "tool_result").put("tool_use_id", block.getString("id")).put("content", out))
                     }
@@ -198,7 +233,7 @@ class Brain(private val store: Store, private val tools: Tools) {
     }
 
     private fun trimClaude() {
-        while (history.length() > 24) history.remove(0)
+        while (history.length() > 40) history.remove(0)
         while (history.length() > 0) {
             val first = history.getJSONObject(0)
             if (first.optString("role") == "user" && first.opt("content") is String) break
@@ -210,6 +245,9 @@ class Brain(private val store: Store, private val tools: Tools) {
     private fun claudeTools(): JSONArray {
         val out = JSONArray()
         for (i in 0 until tools.definitions.length()) tools.definitions.getJSONObject(i).let { if (it.optString("name") != "web_search") out.put(it) }
+        out.put(JSONObject().put("name", "think_harder")
+            .put("description", "Hand this question to your sharper brain. Use it for anything that takes real working out: math with more than one step, estimating or laying out a job, comparing choices, advice, troubleshooting, explaining how something works, planning, or when he says you got it wrong or to think. Not for small talk, quick facts, notes and lists, texts, calls, alarms or the calendar. Say a few words first, like 'Let me think.'")
+            .put("input_schema", JSONObject().put("type", "object").put("properties", JSONObject())))
         val loc = JSONObject().put("type", "approximate").put("timezone", "America/Chicago").put("country", "US")
         if (store.city.isNotBlank()) loc.put("city", store.city)
         if (store.region.isNotBlank()) loc.put("region", store.region)
@@ -240,7 +278,7 @@ class Brain(private val store: Store, private val tools: Tools) {
         private fun emit(s: String) { if (s.isNotBlank()) { sent++; out(s) } }
     }
 
-    private fun callClaude(sys: String = systemPrompt(), stream: Sentences? = null): JSONObject? {
+    private fun callClaude(sys: String = systemPrompt(), stream: Sentences? = null, smart: Boolean = false): JSONObject? {
         // Split the system prompt: the big unchanging part is cached by Claude (faster, cheaper); the clock part isn't.
         val cut = sys.lastIndexOf("It is now ")
         val sysArr = JSONArray()
@@ -249,20 +287,23 @@ class Brain(private val store: Store, private val tools: Tools) {
             sysArr.put(JSONObject().put("type", "text").put("text", sys.substring(cut)))
         } else sysArr.put(JSONObject().put("type", "text").put("text", sys))
         val body = JSONObject()
-            .put("model", "claude-haiku-5-5")
-            // Haiku 5.5 thinks before it talks, and that thinking counts against max_tokens. At 600 it could use the lot
-            // and send back no words at all. Low effort keeps it quick; the bigger limit is only a ceiling, not a cost.
+            // Everyday talk goes to the quick, cheap one with thinking off, so she starts answering at once.
+            // Hard questions go to the sharper one, which always thinks first (its limit has to leave room for that).
+            .put("model", if (smart) "claude-sonnet-5-6" else "claude-haiku-5-5")
             .put("max_tokens", 4000)
             .put("output_config", JSONObject().put("effort", "low"))
             .put("system", sysArr)
             .put("tools", claudeTools())
             .put("messages", history)
             .put("stream", true)
+        if (!smart) body.put("thinking", JSONObject().put("type", "disabled"))
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = 30000; c.doOutput = true
+        c.requestMethod = "POST"; c.connectTimeout = 8000; c.readTimeout = if (smart) 60000 else 30000; c.doOutput = true
         c.setRequestProperty("content-type", "application/json")
         c.setRequestProperty("x-api-key", store.apiKey)
         c.setRequestProperty("anthropic-version", "2023-06-01")
+        line = c
+        if (cutOff) return null
         c.outputStream.use { it.write(body.toString().toByteArray()) }
         val code = c.responseCode
         canRetry = code == 429 || code >= 500
@@ -283,6 +324,7 @@ class Brain(private val store: Store, private val tools: Tools) {
         var stop = ""
         c.inputStream.bufferedReader().useLines { lines ->
             for (line in lines) {
+                if (cutOff) { stop = "cut"; break }     // he cut in; drop the rest
                 if (!line.startsWith("data:")) continue
                 val ev = try { JSONObject(line.substring(5).trim()) } catch (e: Exception) { continue }
                 when (ev.optString("type")) {

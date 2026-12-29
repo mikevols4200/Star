@@ -40,8 +40,14 @@ fun main() {
     srv.createContext("/") { x ->
         asked += JSONObject(x.requestBody.bufferedReader().readText())
         val (code, body) = script.removeFirst()
-        val by = body.toByteArray(); x.sendResponseHeaders(code, by.size.toLong()); x.responseBody.use { it.write(by) }
+        val by = body.toByteArray()
+        if (code < 0) {     // starts answering, then takes forever
+            x.sendResponseHeaders(200, 0); x.responseBody.write(by); x.responseBody.flush()
+            Thread { try { repeat(25) { Thread.sleep(200); x.responseBody.write(ev("""{"type":"ping"}""").toByteArray()); x.responseBody.flush() }; x.close() } catch (e: Exception) {} }.start(); return@createContext
+        }
+        x.sendResponseHeaders(code, by.size.toLong()); x.responseBody.use { it.write(by) }
     }
+    srv.executor = java.util.concurrent.Executors.newCachedThreadPool()
     srv.start()
     val tools = Tools(); val b = Brain(Store(), tools)
 
@@ -79,5 +85,20 @@ fun main() {
     tools.onRun = {}; script += reply("end_turn", text("Okay."))
     val z = b.ask("wait")
     check("chat still works after he cuts in", z == "Okay." && "Not done" in asked.last().toString())
+
+    check("everyday talk is the quick brain, not thinking", asked.last().getString("model").contains("haiku") && asked.last().getJSONObject("thinking").getString("type") == "disabled")
+    val runs = tools.runs
+    script += reply("tool_use", text("Let me think. "), TOOL.replace("send_text", "think_harder")); script += reply("end_turn", THINK, text("Twelve sheets."))
+    check("a hard one goes to the sharper brain", b.ask("how many sheets") == "Twelve sheets." && asked.last().getString("model").contains("sonnet") && !asked.last().has("thinking") && tools.runs == runs)
+    script += reply("tool_use", TOOL.replace("send_text", "think_harder")); script += 400 to "{}"; script += reply("end_turn", text("About twelve."))
+    check("if the sharper one is down, the quick one answers", b.ask("how many") == "About twelve." && asked.last().getString("model").contains("haiku"))
+
+    script += -1 to ev("""{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""") + ev("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Once upon a time. "}}""")
+    val t0 = System.currentTimeMillis()
+    val cut = b.ask("tell me a story", null) { b.stop() }
+    check("cutting in hangs up right away", cut == "" && System.currentTimeMillis() - t0 < 2000)
+    script += reply("end_turn", text("Sure.")); b.ask("a shorter one")
+    val s = asked.last().getJSONArray("messages").toString()
+    check("his question and her half answer are remembered", "tell me a story" in s && "Once upon a time. (Bone cut in here.)" in s)
     println("All good."); srv.stop(0); kotlin.system.exitProcess(0)
 }

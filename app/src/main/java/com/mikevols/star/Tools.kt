@@ -584,13 +584,13 @@ class Tools(
     }
 
     // ---------------- notes ----------------
-    private fun saveNote(title: String, text: String): String {
+    @Synchronized private fun saveNote(title: String, text: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: title.trim()
         all.put(key, text.trim()); store.saveNotes(all); onShowNote(key, text.trim())
         return "Saved note '$key'."
     }
 
-    private fun addToNote(title: String, text: String): String {
+    @Synchronized private fun addToNote(title: String, text: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: title.trim()
         val now = all.optString(key, "")
         val updated = if (now.isBlank()) text.trim() else now + "\n" + text.trim()
@@ -598,13 +598,19 @@ class Tools(
         return "Added to '$key'. It now reads:\n$updated"
     }
 
-    private fun removeFromNote(title: String, line: String): String {
+    @Synchronized private fun removeFromNote(title: String, line: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: return "No note called '$title'."
         val lines = all.getString(key).lines(); val l = line.lowercase()
         val keep = lines.filterNot { l in it.lowercase() }
         if (keep.size == lines.size) return "Couldn't find '$line' in '$key'."
         val updated = keep.joinToString("\n"); all.put(key, updated); store.saveNotes(all); onShowNote(key, updated)
         return "Removed it. '$key' now reads:\n$updated"
+    }
+
+    /** Bone changed the list by hand on the screen. */
+    @Synchronized fun handEdit(title: String, text: String) {
+        val all = store.notes()
+        if (all.has(title)) { all.put(title, text.trim()); store.saveNotes(all) }
     }
 
     fun showNoteNow(title: String) { showNote(title) }
@@ -661,7 +667,7 @@ class Tools(
         if (it.isEmpty()) "No notes yet." else "Notes: ${it.joinToString { k -> val n = store.photosFor(k).size; if (n > 0) "$k ($n photos)" else k }}."
     }
 
-    private fun deleteNote(title: String): String {
+    @Synchronized private fun deleteNote(title: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: return "No note called '$title'."
         all.remove(key); store.saveNotes(all); store.dropPhotos(key); return "Deleted the '$key' folder and everything in it from Star. The copies in his phone's Gallery are untouched."
     }

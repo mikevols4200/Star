@@ -26,7 +26,7 @@ class Turn {
     fun partial(t: String, now: Long) {
         if (t == partial) return
         partial = t; lastVoice = now
-        dueAt = now + 6000      // only a safety net: the recognizer normally hands over the piece before this
+        dueAt = now + 3500      // only a safety net: the recognizer normally hands over the piece before this
     }
 
     /** One piece is finished. */
@@ -45,10 +45,10 @@ class Turn {
     private fun settle(now: Long) {
         val wait = when {
             unfinished.containsMatchIn(held) -> 5000L
-            quick.matches(held) -> 700L
-            else -> 2000L
+            quick.matches(held) -> 500L
+            else -> 1200L         // if he does go on, he just talks over her and she adds it on
         }
-        dueAt = maxOf(now + 400, minOf(lastVoice.takeIf { it > 0 } ?: now, now) + wait)
+        dueAt = maxOf(now + 200, minOf(lastVoice.takeIf { it > 0 } ?: now, now) + wait)
     }
 
     companion object {
