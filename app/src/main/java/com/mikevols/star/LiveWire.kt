@@ -12,7 +12,7 @@ object LiveWire {
 
     /** The first message: who she is, her voice, what she can do. [handle] picks up an earlier conversation. */
     fun setup(model: String, voice: String, prompt: String, functions: JSONArray, handle: String?): String {
-        val f = JSONArray()
+        val f = FreeWeb.definitions()       // never Google's own search: a free key gets the whole call refused for it
         for (i in 0 until functions.length()) f.put(functions.getJSONObject(i))
         f.put(own("current_time", "The exact time and date right now. Call it whenever the time or date matters, such as before setting reminders or alarms."))
         f.put(own("stop_listening", "Ends the conversation until he says Hey Star again. Call it when he says goodbye, that's all, go to sleep, or stop listening."))
@@ -24,7 +24,7 @@ object LiveWire {
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
-            .put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())).put(JSONObject().put("functionDeclarations", f)))
+            .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", f)))
             .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection", JSONObject()
                 .put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW").put("silenceDurationMs", 700).put("prefixPaddingMs", 100)))
             .put("inputAudioTranscription", JSONObject())
@@ -74,7 +74,7 @@ object LiveWire {
     fun why(code: Int, reason: String): String {
         val r = reason.lowercase()
         return when {
-            "quota" in r || "exhausted" in r || "rate limit" in r || code == 429 -> "Google's free limit is used up for the moment. Give it a minute."
+            "quota" in r || "exhausted" in r || "rate limit" in r || code == 429 -> "Google turned down the live voice. It says the free allowance is used up."
             "api key" in r || "api_key" in r || code == 401 || code == 403 -> "Google won't take the key. Check the Google key in settings."
             "billing" in r -> "Google wants billing turned on for this."
             reason.isNotBlank() -> "Google's live voice said: ${reason.take(140)}"

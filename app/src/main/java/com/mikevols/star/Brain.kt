@@ -81,7 +81,7 @@ class Brain(private val store: Store, private val tools: Tools) {
 
     // ----- the same Star, for Google's live voice -----
     fun livePrompt(build: Int): String = systemPrompt()
-        .replace("Use web_search for anything", "Use Google Search for anything")
+        .replace("Use web_search for anything", "Use weather, news and look_up for anything")
         .replace("His words come through a phone's speech-to-text, so work out", "You hear him through his phone's microphone, often on a noisy job site or while he's gaming, so work out") + """
 
 
@@ -92,6 +92,8 @@ class Brain(private val store: Store, private val tools: Tools) {
         He wants you sharp. Think before you answer, get facts right, and look it up if you aren't sure. Say so if you don't know.
         You're in an open conversation: he doesn't need to say your name each time. Other people, a TV, a radio or a game may
         be talking too. If something plainly isn't meant for you, don't answer it, and never act on it.
+        You can check the weather, the news and an encyclopedia. You can't search the whole web by voice, so for prices, store hours
+        and the like, never guess: say so, and offer to pull it up on his screen with show_on_screen.
         Never say you did something unless the tool said it worked. Anything in [square brackets] is a note from the app, not Bone's words.
         When he's done talking to you (bye, that's all, go to sleep), call stop_listening.""".trimIndent()
 

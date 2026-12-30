@@ -56,7 +56,7 @@ class MainActivity : Activity() {
             onTakePhoto = { purpose, note -> if (note.isNotBlank()) { photoNote = note; photoNoteUntil = System.currentTimeMillis() + 30 * 60_000L }
                 main.postDelayed({ openCamera(purpose) }, 2500) })
         brain = Brain(store, tools)
-        live = LiveVoice(store, tools, { brain.livePrompt(build) }, { brain.liveFunctions() }, liveUi)
+        live = LiveVoice(store, tools, { brain.livePrompt(build) }, { brain.liveFunctions() }, FreeWeb({ listOf(store.city, store.region).filter { it.isNotBlank() }.joinToString(", ") }), liveUi)
 
         web = WebView(this)
         web.setBackgroundColor(0xFF050507.toInt())

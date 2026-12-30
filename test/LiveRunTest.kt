@@ -19,7 +19,7 @@ fun loudSound(l: Line) = l.sent.count { "\"audio\"" in it && java.util.Base64.ge
 
 fun main() {
     val tools = Tools(); val modes = java.util.concurrent.CopyOnWriteArrayList<String>(); var said = ""; var ended = 0; var failed = ""
-    val v = LiveVoice(Store(), tools, { "You are Star" }, { JSONArray() }, object : LiveVoice.Ui {
+    val v = LiveVoice(Store(), tools, { "You are Star" }, { JSONArray() }, FreeWeb({ "" }) { "" }, object : LiveVoice.Ui {
         override fun mode(m: String) { modes += m }; override fun words(text: String, his: Boolean) { said = text }; override fun pulse() {}
         override fun ended() { ended++ }; override fun failed(why: String) { failed = why } })
 
@@ -53,7 +53,11 @@ fun main() {
 
     v.close(forget = true); val n = Google.lines.size
     Google.answer = { l -> l.onSend = { l.drop(1011, "RESOURCE_EXHAUSTED: quota exceeded") } }
-    v.start("what's the weather"); good("free limit used up: says so once, doesn't keep dialing", until(2000) { "free limit" in failed } && Google.lines.size == n + 1 && !v.active)
+    v.start("what's the weather"); good("free limit used up: tries the other voice once, then says so", until(3000) { "free allowance" in failed } && Google.lines.size == n + 2 && "gemini-3.8-live" in Google.lines.last().sent[0] && !v.active && "RESOURCE_EXHAUSTED" in v.lastError)
+    Thread.sleep(1500); good("and doesn't keep dialing", Google.lines.size == n + 2)
+    // Google as Bone's free key found it: anything with its own search in it gets refused.
+    v.close(true); failed = ""; Google.answer = { l -> l.onSend = { if ("googleSearch" in it) l.drop(1011, "You exceeded your current quota, please check your plan and billing details") else if ("\"setup\"" in it) l.tell("""{"setupComplete":{}}""") else if ("hey" in it) l.talk(200, "Free and clear.") } }
+    v.start("hey"); good("a free key gets through", until(3000) { said.endsWith("Free and clear.") } && failed == "")
     failed = ""; v.close(true); Google.answer = { l -> l.onSend = { if ("gemini-4-live" in it) l.drop(1008, "model not found") else if ("\"setup\"" in it) l.tell("""{"setupComplete":{}}""") else if ("weather" in it) l.talk(300, "Sunny.") } }
     v.start("what's the weather"); good("new voice not available: uses the older one, question kept", until(4000) { said.endsWith("Sunny.") } && failed == "")
     v.close(true); failed = ""; Google.answer = { l -> l.normal() }

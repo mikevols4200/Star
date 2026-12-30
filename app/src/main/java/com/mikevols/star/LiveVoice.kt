@@ -30,7 +30,7 @@ import kotlin.concurrent.thread
  */
 class LiveVoice(
     private val store: Store, private val tools: Tools,
-    private val prompt: () -> String, private val functions: () -> JSONArray, private val ui: Ui
+    private val prompt: () -> String, private val functions: () -> JSONArray, private val web: FreeWeb, private val ui: Ui
 ) {
     interface Ui {
         fun mode(m: String); fun words(text: String, his: Boolean); fun pulse()
@@ -100,8 +100,12 @@ class LiveVoice(
             val wasReady = ready; ready = false
             if (wasReady && now() - readyAt > 4000) { quickDrops = 0; attempt = 0 } else if (wasReady) { quickDrops++; attempt = 1 } else attempt++
             val why = LiveWire.why(code, reason)
-            val hopeless = why.startsWith("Google's free") || why.startsWith("Google won't") || why.startsWith("Google wants")
-            if (!wasReady || quickDrops > 0) lastError = why
+            // Each voice has its own allowance, so if one says it's used up, try the other once.
+            val spent = why.startsWith("Google turned down")
+            if (spent && !wasReady && attempt < 2) attempt = 2
+            else if (spent) attempt = 9
+            val hopeless = why.startsWith("Google won't") || why.startsWith("Google wants")
+            if (!wasReady || quickDrops > 0) lastError = why + (if (spent) " Google's words: ${reason.take(200)} ($code)" else "")
             if (!hopeless && attempt < (if (reason == "no connection") 2 else 3) && quickDrops < 3 && (active || idleRedials++ < 6)) {
                 val next = lineNo
                 timer.schedule({ synchronized(lock) { if (lineNo == next && ws == null) dial(); Unit } }, 250, TimeUnit.MILLISECONDS)
@@ -223,6 +227,7 @@ class LiveVoice(
                 skip -> "Not done. Bone cut in first."
                 c.name == "current_time" -> java.text.SimpleDateFormat("EEEE, MMMM d, yyyy, h:mm a", java.util.Locale.US).format(java.util.Date())
                 c.name == "stop_listening" -> { endAfter = true; "Okay. Say bye in a word or two." }
+                c.name in FreeWeb.NAMES -> web.run(c.name, c.args)
                 else -> { lastTool = c.name; lastToolAt = now(); tools.run(c.name, c.args).also { lastToolAt = now() } }
             }
             synchronized(lock) {
