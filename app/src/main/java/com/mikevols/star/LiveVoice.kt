@@ -145,7 +145,7 @@ class LiveVoice(
 
     private fun fail(why: String) {
         synchronized(lock) { if (!active) return; active = false; askedAt = 0L; waiting.clear(); soundWaiting.clear() }
-        lastError = why
+        if (!lastError.startsWith(why)) lastError = why       // keep Google's own words if they're there
         stopMic(); closeSpeaker(); muted = false
         ui.failed(why)
     }
