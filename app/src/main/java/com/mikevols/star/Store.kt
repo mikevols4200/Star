@@ -173,6 +173,12 @@ class Store(private val ctx: Context) {
 
     fun saveNotes(o: JSONObject) = notesFile.writeText(o.toString())
 
+    // ----- folders that add themselves up -----
+    private val totalsFile get() = File(ctx.filesDir, "totals.json")
+    private fun totals(): JSONObject = try { JSONObject(totalsFile.readText()) } catch (e: Exception) { JSONObject() }
+    fun addsUp(key: String): Boolean = totals().let { if (it.has(key)) it.optBoolean(key) else Totals.byName(key) }
+    fun setAddsUp(key: String, on: Boolean?) { totalsFile.writeText(totals().apply { if (on == null) remove(key) else put(key, on) }.toString()) }
+
     // ----- photos kept in job folders -----
     val photoDir: File get() = File(ctx.filesDir, "photos").apply { mkdirs() }
     private val photosFile get() = File(ctx.filesDir, "photos.json")

@@ -80,6 +80,8 @@ class Tools(
             props("title" to str("Note name."), "line" to str("The line, or words from it, to remove.")), "title", "line"))
         put(tool("show_note", "Open a note on the screen so Bone can look at it, and return its text.",
             props("title" to str("Note name.")), "title"))
+        put(tool("folder_total", "Turn a folder's running total on or off, or just get the total. The app does the adding and shows it under the list. Use 'on' when he wants a list added up, 'get' when he asks what it comes to.",
+            props("title" to str("Folder name."), "do" to str("on, off or get")), "title", "do"))
         put(tool("list_notes", "List the names of all saved notes.", props()))
         put(tool("make_call", "Phone someone. Say who you're calling first; no need to ask permission unless the name is unclear.",
             props("to" to str("A contact name or a phone number.")), "to"))
@@ -141,6 +143,7 @@ class Tools(
             "add_to_note" -> addToNote(input.getString("title"), input.getString("text"))
             "remove_from_note" -> removeFromNote(input.getString("title"), input.getString("line"))
             "show_note" -> showNote(input.getString("title"))
+            "folder_total" -> folderTotal(input.getString("title"), input.optString("do", "get"))
             "list_notes" -> listNotes()
             "clear_notes" -> { val all = store.notes(); val key = store.findNoteKey(input.getString("title"))
                 if (key == null) "No folder called '${input.getString("title")}'." else { all.put(key, ""); store.saveNotes(all); showNote(key)
@@ -586,17 +589,49 @@ class Tools(
     // ---------------- notes ----------------
     @Synchronized private fun saveNote(title: String, text: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: title.trim()
-        all.put(key, text.trim()); store.saveNotes(all); onShowNote(key, text.trim())
-        return "Saved note '$key'."
+        // Money lists are never rewritten whole: that's how an amount gets lost or changed.
+        if (store.addsUp(key) && all.optString(key, "").isNotBlank())
+            return "NOT saved. '$key' keeps a running total, so its lines can't be rewritten. Use add_to_note to add a line and remove_from_note to take one off. It reads:\n${all.getString(key)}${totalSays(key)}"
+        val clean = if (store.addsUp(key)) noTotals(text) else text.trim()
+        all.put(key, clean); store.saveNotes(all); onShowNote(key, clean)
+        return "Saved note '$key'.${totalSays(key)}"
     }
 
     @Synchronized private fun addToNote(title: String, text: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: title.trim()
         val now = all.optString(key, "")
-        val updated = if (now.isBlank()) text.trim() else now + "\n" + text.trim()
+        val more = if (store.addsUp(key)) noTotals(text) else text.trim()
+        if (more.isBlank()) { onShowNote(key, now); return "Nothing added: the app writes the total for '$key' itself.${totalSays(key)}" }
+        val updated = if (now.isBlank()) more else now + "\n" + more
         all.put(key, updated); store.saveNotes(all); onShowNote(key, updated)
-        return "Added to '$key'. It now reads:\n$updated"
+        return "Added to '$key'. It now reads:\n$updated${totalSays(key)}"
     }
+
+    private fun noTotals(text: String) = text.trim().lines().filterNot { Totals.isTotalLine(it) }.joinToString("\n")
+
+    /** What the brain is told about a folder's total. Empty for folders that don't add up. */
+    private fun totalSays(key: String): String {
+        if (!store.addsUp(key)) return ""
+        val lines = store.notes().optString(key, "").lines().filter { it.isNotBlank() }; val s = Totals.of(lines.joinToString("\n"))
+        val odd = s.skipped + s.totalLines
+        return "\nTOTAL, added up by the app and already on his screen: ${Totals.money(s.cents)} from ${s.counted} line${if (s.counted == 1) "" else "s"}. Tell him that total; don't add it up yourself or write it in the list." +
+            (if (odd.isEmpty()) "" else " NOT counted, so mention it: ${odd.joinToString("; ") { "'" + lines[it] + "'" }}.")
+    }
+
+    @Synchronized private fun folderTotal(title: String, what: String): String {
+        val key = store.findNoteKey(title) ?: return "No folder called '$title'."
+        when (what.lowercase().trim()) { "on" -> store.setAddsUp(key, true); "off" -> store.setAddsUp(key, false) }
+        showNote(key)
+        return if (store.addsUp(key)) "'$key':${totalSays(key)}" else "'$key' has no running total. Turn it on if he wants one."
+    }
+
+    /** For the list screen: the total to show under these lines, and which lines didn't count. */
+    fun totalFor(title: String, text: String): String {
+        val on = store.addsUp(title); val s = Totals.of(text)
+        return JSONObject().put("on", on).put("total", Totals.money(s.cents)).put("counted", s.counted)
+            .put("skipped", JSONArray(s.skipped)).put("totalLines", JSONArray(s.totalLines)).toString()
+    }
+    fun flipTotal(title: String) = store.setAddsUp(title, !store.addsUp(title))
 
     @Synchronized private fun removeFromNote(title: String, line: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: return "No note called '$title'."
@@ -604,7 +639,7 @@ class Tools(
         val keep = lines.filterNot { l in it.lowercase() }
         if (keep.size == lines.size) return "Couldn't find '$line' in '$key'."
         val updated = keep.joinToString("\n"); all.put(key, updated); store.saveNotes(all); onShowNote(key, updated)
-        return "Removed it. '$key' now reads:\n$updated"
+        return "Removed it. '$key' now reads:\n$updated${totalSays(key)}"
     }
 
     /** Bone changed the list by hand on the screen. */
@@ -660,7 +695,7 @@ class Tools(
         val key = store.findNoteKey(title) ?: return "No note called '$title'. Notes: ${store.notes().keys().asSequence().joinToString().ifBlank { "none yet" }}."
         val text = store.notes().getString(key); onShowNote(key, text)
         val n = store.photosFor(key).size
-        return "Showing '$key' on screen" + (if (n > 0) " with $n photo${if (n == 1) "" else "s"}" else "") + ":\n$text"
+        return "Showing '$key' on screen" + (if (n > 0) " with $n photo${if (n == 1) "" else "s"}" else "") + ":\n$text${totalSays(key)}"
     }
 
     private fun listNotes(): String = store.notes().keys().asSequence().toList().let {
@@ -669,7 +704,7 @@ class Tools(
 
     @Synchronized private fun deleteNote(title: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: return "No note called '$title'."
-        all.remove(key); store.saveNotes(all); store.dropPhotos(key); return "Deleted the '$key' folder and everything in it from Star. The copies in his phone's Gallery are untouched."
+        all.remove(key); store.saveNotes(all); store.dropPhotos(key); store.setAddsUp(key, null); return "Deleted the '$key' folder and everything in it from Star. The copies in his phone's Gallery are untouched."
     }
 
     // ---------------- helpers for building tool schemas ----------------

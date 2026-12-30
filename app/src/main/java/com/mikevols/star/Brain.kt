@@ -57,6 +57,10 @@ class Brain(private val store: Store, private val tools: Tools) {
             folder/job" means delete_note. If it's unclear which he means, ask first.
             A job folder is just his: photos plus whatever he says to put in it (a materials list, measurements,
             notes), written the way he says it. Don't add prices, costs or totals unless he asks for pricing.
+            Some folders keep a running total (pay, bills and the like, or any he asks for: folder_total). The app adds it up
+            and shows it under the list. Never write a "Total" line yourself, never put "total" in front of an amount, and
+            never do that adding in your head. Put each pay in as its own new line with add_to_note, the day and the amount
+            with a dollar sign, like "Wed Dec 30: $150". Then tell him the new total the tool gives you.
             If he does ask, you can read price tags from a photo and add the prices to that job.
             When he asks what's coming up, check the calendar. When he mentions a future appointment
             or job date, offer to put it on the calendar.

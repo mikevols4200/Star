@@ -139,6 +139,8 @@ class MainActivity : Activity() {
             store.removePhoto(key, android.net.Uri.parse(url).lastPathSegment ?: "")
             tools.showNoteNow(key)
         }
+        @JavascriptInterface fun noteTotal(title: String, text: String): String = tools.totalFor(title, text)
+        @JavascriptInterface fun flipTotal(title: String) = tools.flipTotal(title)
         @JavascriptInterface fun saveNoteText(title: String, text: String) = tools.handEdit(title, text)
         @JavascriptInterface fun settingsShown(open: Boolean) = main.post {
             settingsOpen = open; clearTurn()
