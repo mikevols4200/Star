@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"; T=$(mktemp -d)
 curl -fsSL -o "$T/json.jar" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
 sed 's#https://api.anthropic.com/v1/messages#http://127.0.0.1:8099/v1/messages#' ../app/src/main/java/com/mikevols/star/Brain.kt > "$T/Brain.kt"
-kotlinc -nowarn ../app/src/main/java/com/mikevols/star/Turn.kt TurnTest.kt -include-runtime -d "$T/turn.jar"
+kotlinc -nowarn ../app/src/main/java/com/mikevols/star/Turn.kt ../app/src/main/java/com/mikevols/star/Race.kt TurnTest.kt -include-runtime -d "$T/turn.jar"
 java -cp "$T/turn.jar" com.mikevols.star.TurnTestKt
 kotlinc -nowarn ../app/src/main/java/com/mikevols/star/BargeIn.kt BargeInTest.kt -include-runtime -d "$T/barge.jar"
 java -cp "$T/barge.jar" com.mikevols.star.BargeInTestKt

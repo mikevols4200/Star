@@ -93,6 +93,20 @@ object Overheard {
         return null
     }
 
+    private val calledName = Regex("""(^|\b(hey|hi|okay|ok|yo)\s+)star\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * She's thinking and making no sound, so any voice could be the radio or somebody in the room. Only his if it has
+     * her name, or it's just "hold on" or the like, or he's still going: right after he asked, and as loud as he was.
+     */
+    fun whileQuiet(heard: String, asLoudAsHim: Boolean, sinceAsked: Long): String? {
+        val t = heard.trim()
+        calledName.find(t)?.let { return t.substring(it.range.first).trim() }
+        if (isHush(t)) return t
+        if (asLoudAsHim && sinceAsked < 4000 && t.contains(' ')) return t
+        return null
+    }
+
     /** Same word, allowing for the recognizer mishearing her slightly. */
     private fun alike(a: String, b: String): Boolean {
         if (a == b) return true

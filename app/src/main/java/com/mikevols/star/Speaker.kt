@@ -42,7 +42,52 @@ class Speaker(private val ctx: Context, private val store: Store) {
     private var useInteractions = true
     /** After Google's voice fails, use the phone's voice for a few minutes instead of making Bone wait on every answer. */
     private var restUntil = 0L
-    fun tryAgainNow() { restUntil = 0L }
+    fun tryAgainNow() { restUntil = 0L; falRestUntil = 0L }
+
+    // ----- one clip, quickly -----
+    @Volatile private var falRestUntil = 0L
+    @Volatile var falError = ""; private set
+
+    /**
+     * One piece of speech. The studio voice gets a short head start; if it's slow or failing, Google's voice is asked
+     * as well and the first one back is used. A studio voice that let him down rests, so the next answer doesn't wait too.
+     * Null means both are out: use the phone's own voice.
+     */
+    fun clip(text: String, studio: Boolean, voice: String?, name: String, first: Boolean): File? {
+        val cap = (if (first) 6500L else 10_000L) + text.length * (if (first) 10L else 25L)
+        val google = if (store.geminiKey.isBlank()) null else ({ synth(text, if (studio) store.naturalVoice else voice ?: store.naturalVoice, name + "g") })
+        if (!studio) return Race.run(cap, cap, { google?.invoke() }, null) ?: run { if (lastError.isBlank()) lastError = "Google's voice was too slow"; null }
+        if (System.currentTimeMillis() < falRestUntil) return if (google == null) null else Race.run(cap, cap, google, null)
+        val t0 = System.currentTimeMillis(); var falOk = false
+        val f = Race.run(cap, if (first) 2500L else 5000L, { falTry(text, voice ?: store.studioVoice, name)?.also { falOk = true } }, google)
+        if (!falOk) {
+            val money = Regex("isn't right|credit|top-up|locked", RegexOption.IGNORE_CASE).containsMatchIn(falError)
+            if (falError.isBlank()) falError = "fal voice was too slow (${(System.currentTimeMillis() - t0) / 1000} s)"
+            falRestUntil = System.currentTimeMillis() + if (money) 10 * 60_000L else 60_000L
+        }
+        if (f == null || !falOk) lastError = falError
+        return f
+    }
+
+    private fun falTry(text: String, voice: String, name: String): File? {
+        falError = ""
+        return synthFal(text, voice, name).also { if (it == null) falError = lastError }
+    }
+
+    private var warmedAt = 0L
+    /** Opens the line to the studio voice while he's still talking, so her first words come sooner. */
+    fun warm() {
+        val now = System.currentTimeMillis()
+        if (store.falKey.isBlank() || store.voiceMode != "studio" || now - warmedAt < 60_000) return
+        warmedAt = now
+        kotlin.concurrent.thread {
+            try {
+                val c = URL("https://fal.run/").openConnection() as HttpURLConnection
+                c.connectTimeout = 5000; c.readTimeout = 5000
+                (if (c.responseCode < 400) c.inputStream else c.errorStream)?.use { it.readBytes() }
+            } catch (e: Exception) {}
+        }
+    }
 
     /** Studio voice through fal.ai (Inworld TTS-1.5 Max): the most human-sounding one, about a penny per 1,000 letters. */
     fun synthFal(text: String, voice: String = store.studioVoice, name: String = "say"): File? {

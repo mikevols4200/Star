@@ -29,4 +29,24 @@ fun main() {
     ok("a yes mid-sentence doesn't stop her", his("chance of rain yeah") == null)
     ok("while she's thinking", Overheard.his("and also call my brother", "", false) != null && Overheard.his("hmm", "", false) == null)
     ok("hush needs no answer", listOf("hush", "Star, stop.", "Hush now!", "shut up").all { Overheard.isHush(it) } && !Overheard.isHush("stop the alarm"))
+
+    // While she's thinking, the room isn't him.
+    ok("a radio doesn't cancel what he asked", Overheard.whileQuiet("the game starts at seven tonight on channel five", false, 1500) == null)
+    ok("nor a loud one later on", Overheard.whileQuiet("the game starts at seven tonight", true, 6000) == null)
+    ok("nor a stop in the middle of somebody's sentence", Overheard.whileQuiet("so I told him to stop doing that", false, 1000) == null)
+    ok("nor a movie star", Overheard.whileQuiet("she was a big star back then", false, 1000) == null)
+    ok("he wasn't finished", Overheard.whileQuiet("and tell him I'll be late", true, 1500) == "and tell him I'll be late")
+    ok("her name gets through", Overheard.whileQuiet("on channel five hey Star never mind that", false, 9000) == "hey Star never mind that")
+    ok("hold on gets through", Overheard.whileQuiet("hold on", false, 9000) == "hold on")
+
+    // The voice never keeps him waiting on something that's stuck.
+    fun slow(ms: Long, s: String?) = { Thread.sleep(ms); s }
+    fun time(f: () -> String?): Pair<String?, Long> { val a = System.nanoTime(); val r = f(); return r to (System.nanoTime() - a) / 1_000_000 }
+    ok("good voice is used", time { Race.run(2000, 500, slow(50, "studio"), slow(0, "google")) }.first == "studio")
+    time { Race.run(3000, 300, slow(2500, "studio"), slow(200, "google")) }.let { ok("stuck voice is passed over", it.first == "google" && it.second < 1200) }
+    time { Race.run(3000, 1500, slow(20, null), slow(100, "google")) }.let { ok("failed voice is passed over at once", it.first == "google" && it.second < 1000) }
+    time { Race.run(3000, 200, slow(500, "studio"), slow(20, null)) }.let { ok("slow is fine if the backup fails", it.first == "studio") }
+    time { Race.run(600, 200, slow(5000, "studio"), slow(5000, "google")) }.let { ok("both stuck gives up on time", it.first == null && it.second < 1500) }
+    time { Race.run(3000, 200, slow(20, null), slow(20, null)) }.let { ok("both failed gives up at once", it.first == null && it.second < 1000) }
+    kotlin.system.exitProcess(0)
 }
