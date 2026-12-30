@@ -70,7 +70,7 @@ class LiveVoice(
     init { timer.scheduleWithFixedDelay({ try { watch() } catch (e: Exception) {} }, 500, 500, TimeUnit.MILLISECONDS) }
 
     /** Opens the line ahead of time, so "Hey Star" doesn't have to wait for it. */
-    fun warm() = synchronized(lock) { idleRedials = 0; if (ws == null) { attempt = 0; quickDrops = 0; dial() } }
+    fun warm() { synchronized(lock) { idleRedials = 0; if (ws == null) { attempt = 0; quickDrops = 0; dial() }; Unit } }
 
     private fun dial() {
         val no = ++lineNo
@@ -89,7 +89,7 @@ class LiveVoice(
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
                 dropped(no, response?.code ?: 0, if (response == null && t is java.io.IOException) "no connection" else response?.message.orEmpty())
         })
-        timer.schedule({ synchronized(lock) { if (no == lineNo && !ready) { ws?.cancel(); dropped(no, 0, "it took too long to connect") } } }, 9, TimeUnit.SECONDS)
+        timer.schedule({ synchronized(lock) { if (no == lineNo && !ready) { ws?.cancel(); dropped(no, 0, "it took too long to connect") }; Unit } }, 9, TimeUnit.SECONDS)
     }
 
     private fun dropped(no: Int, code: Int, reason: String) {
@@ -104,7 +104,7 @@ class LiveVoice(
             if (!wasReady || quickDrops > 0) lastError = why
             if (!hopeless && attempt < (if (reason == "no connection") 2 else 3) && quickDrops < 3 && (active || idleRedials++ < 6)) {
                 val next = lineNo
-                timer.schedule({ synchronized(lock) { if (lineNo == next && ws == null) dial() } }, 250, TimeUnit.MILLISECONDS)
+                timer.schedule({ synchronized(lock) { if (lineNo == next && ws == null) dial(); Unit } }, 250, TimeUnit.MILLISECONDS)
             } else if (active) tell = why
         }
         tell?.let { fail(it) }
@@ -112,7 +112,7 @@ class LiveVoice(
 
     private fun hangUp() { lineNo++; ready = false; val w = ws; ws = null; w?.close(1000, null) }
 
-    private fun say(m: String) = synchronized(lock) { if (ready) ws?.send(m) else waiting.addLast(m); Unit }
+    private fun say(m: String) { synchronized(lock) { if (ready) ws?.send(m) else waiting.addLast(m); Unit } }
 
     // ================= a conversation =================
     /** He said her name (and maybe a request), took a picture, or the app has something to tell him. */
@@ -285,6 +285,7 @@ class LiveVoice(
         synchronized(lock) {
             if (!active) return
             if (ready) ws?.send(m) else { soundWaiting.addLast(m); if (soundWaiting.size > 75) soundWaiting.removeFirst() }     // the last 3 seconds
+            Unit
         }
     }
 
