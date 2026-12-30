@@ -55,6 +55,25 @@ object Totals {
         return if (left.size == 1) sign * cents(num(left[0].value)) else null
     }
 
+    // ----- the two columns of a money sheet. The list itself stays plain lines, so talking and typing work on the same thing. -----
+    private val endsInMoney = Regex("^(.*?)(?:\\s*[:=–]\\s*|\\s+-\\s+|\\s+|^)(-?)\\$?\\s*(\\d[\\d,]*(?:\\.\\d+)?|\\.\\d+)$")
+
+    /** "Monday: $125" -> "Monday" and "125". A line that doesn't split cleanly stays whole, with nothing in the amount. */
+    fun split(line: String): Pair<String, String> {
+        val s = bare(line); val m = endsInMoney.find(s) ?: return s to ""
+        val item = m.groupValues[1].trim().trimEnd(':', '=', '–', ',').trim(); val amt = m.groupValues[2] + m.groupValues[3]
+        // only if putting it back together comes to the same money
+        return if (amount(s) != null && amount(join(item, amt)) == amount(s)) item to amt else s to ""
+    }
+
+    /** The other way round. "=" is used when the first part has money of its own, like "8 hours at $15 = $120". */
+    fun join(item: String, amt: String): String {
+        val i = item.trim().replace("\n", " "); val a = amt.trim().replace("$", "").replace(" ", "")
+        if (a.isEmpty()) return i
+        val money = if (a.startsWith("-")) "-$" + a.drop(1) else "$$a"
+        return if (i.isEmpty()) money else if (amount(i) != null || '$' in i) "$i = $money" else "$i: $money"
+    }
+
     fun of(text: String): Sum {
         var sum = 0L; var n = 0; var paid = 0L; var paidN = 0; val skipped = mutableListOf<Int>(); val totals = mutableListOf<Int>()
         text.lines().filter { it.isNotBlank() }.forEachIndexed { i, l ->
@@ -92,7 +111,7 @@ object Totals {
         fun q(s: String) = "\"" + s.replace("\"", "\"\"").let { if (it.firstOrNull() in setOf('=', '+', '@')) "'$it" else it } + "\""
         fun m(c: Long) = BigDecimal(c).movePointLeft(2).setScale(2).toPlainString()
         val lines = text.lines().filter { it.isNotBlank() && !isTotalLine(it) }; val s = of(lines.joinToString("\n"))
-        return (listOf("Item,Amount,Paid") + lines.map { l -> q(bare(l)) + "," + (amount(bare(l))?.let(::m) ?: "") + "," + (if (isPaid(l)) "Yes" else "No") } +
+        return (listOf("Item,Amount,Paid") + lines.map { l -> q(split(l).first) + "," + (amount(bare(l))?.let(::m) ?: "") + "," + (if (isPaid(l)) "Yes" else "No") } +
             listOf("Paid so far,${m(s.paidCents)},", "Still owed,${m(s.cents)}," + (if (s.paidInFull) "Paid in full" else ""))).joinToString("\r\n") + "\r\n"
     }
 

@@ -84,8 +84,8 @@ class Tools(
             props("title" to str("Folder name."), "which" to str("The line's words or amount, like '125' or 'Monday'. '#2' means the second line. 'last' or 'all' work too."), "paid" to bool("true to cross off, false to undo. Default true.")), "title", "which"))
         put(tool("change_line", "Change one line in a folder's list, like fixing an amount or adding a day to it. The rest stays put.",
             props("title" to str("Folder name."), "which" to str("The line's words or amount now, or '#2' for the second line, or 'last'."), "new_text" to str("What the whole line should say.")), "title", "which", "new_text"))
-        put(tool("make_spreadsheet", "Make a real spreadsheet file from a folder's list (item, amount, paid, what's owed) and open the share menu so he can save, email or open it in Sheets or Excel.",
-            props("title" to str("Folder name.")), "title"))
+        put(tool("make_spreadsheet", "Open a folder as a spreadsheet right here in Star, with what-for, amount and paid columns and a total he can add to by hand. Makes the folder if there isn't one. This is what he wants when he says spreadsheet. Only when he asks to email or send it somewhere, set send to true: that makes a file and opens the share menu.",
+            props("title" to str("Folder name."), "send" to bool("true only if he asked to email, send or export it.")), "title"))
         put(tool("folder_total", "Turn a folder's running total on or off, or just get the total. The app does the adding and shows it under the list. Use 'on' when he wants a list added up, 'get' when he asks what it comes to.",
             props("title" to str("Folder name."), "do" to str("on, off or get")), "title", "do"))
         put(tool("list_notes", "List the names of all saved notes.", props()))
@@ -151,7 +151,7 @@ class Tools(
             "show_note" -> showNote(input.getString("title"))
             "mark_paid" -> markPaid(input.getString("title"), input.getString("which"), input.optBoolean("paid", true))
             "change_line" -> changeLine(input.getString("title"), input.getString("which"), input.getString("new_text"))
-            "make_spreadsheet" -> makeSheet(input.getString("title"))
+            "make_spreadsheet" -> makeSheet(input.getString("title"), input.optBoolean("send", false))
             "folder_total" -> folderTotal(input.getString("title"), input.optString("do", "get"))
             "list_notes" -> listNotes()
             "clear_notes" -> { val all = store.notes(); val key = store.findNoteKey(input.getString("title"))
@@ -641,7 +641,12 @@ class Tools(
         return "Changed '${Totals.bare(lines[hit[0]])}' to '$new'.${totalSays(key)}"
     }
 
-    private fun makeSheet(title: String): String {
+    @Synchronized private fun makeSheet(title: String, sendIt: Boolean): String {
+        if (!sendIt) {
+            val all = store.notes(); val k = store.findNoteKey(title) ?: title.trim().also { all.put(it, ""); store.saveNotes(all) }
+            store.setAddsUp(k, true); showNote(k)
+            return "'$k' is open on his screen as a spreadsheet. He can type in it himself or tell you what to put.${totalSays(k)}"
+        }
         val key = store.findNoteKey(title) ?: return "No folder called '$title'."
         val text = store.notes().optString(key, ""); if (text.isBlank()) return "'$key' has nothing in it to put in a spreadsheet."
         val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
@@ -680,6 +685,9 @@ class Tools(
             .put("paidInFull", s.paidInFull).put("paid", if (s.paidCount > 0) Totals.money(s.paidCents) else "")
             .put("skipped", JSONArray(s.skipped)).put("totalLines", JSONArray(s.totalLines)).toString()
     }
+    /** For the list screen: a line's two columns, and what it comes to if it works out its own amount. */
+    fun cells(line: String): String = Totals.split(line).let { (i, a) ->
+        JSONObject().put("item", i).put("amt", a).put("calc", if (a.isEmpty()) Totals.amount(Totals.bare(line))?.let(Totals::money) ?: "" else "").toString() }
     fun flipTotal(title: String) = store.setAddsUp(title, !store.addsUp(title))
 
     @Synchronized private fun removeFromNote(title: String, line: String): String {

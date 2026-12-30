@@ -63,6 +63,15 @@
   #addRow { display:flex; align-items:center; min-height:58px; padding-left:40px; }
   .panel #newItem::placeholder { color:#80838f; }
   #addRow button { flex:none; width:62px; height:56px; border:0; background:none; color:#2ee6a6; font-size:28px; }
+  #colHead { display:none; padding:10px 0 8px 40px; border-bottom:1px solid #3a3e4b; background:#191c24; font:600 13px system-ui; color:#9a9ca8; }
+  #colHead span:first-child { flex:1; } #colHead span:last-child { width:84px; text-align:right; margin-right:126px; }
+  .grid #colHead { display:flex; }
+  .panel .amt { flex:none; width:84px; font:600 18px/1.4 system-ui, sans-serif; font-variant-numeric:tabular-nums; text-align:right; color:#f3f4f7; background:none; border:0; border-left:1px solid #262933; border-radius:0; outline:0; padding:15px 8px; margin:0; align-self:stretch; }
+  .panel .amt:focus { box-shadow:inset 0 -2px #2ee6a6; } .panel .amt::placeholder { color:#80838f; font-weight:500; }
+  #noteText .item.done .amt { text-decoration:line-through; color:#80838f; }
+  #newAmt { display:none; } .grid #newAmt { display:block; margin-right:64px !important; background:#1d212b !important; }
+  .grid #noteText .item .paid { width:80px; padding:0 0 0 8px; } .grid #noteText .item .paid span { min-width:0; padding:8px 4px; } .grid #noteText .item button:last-child { width:46px; }
+  .grid #noteText textarea, .grid #newItem { font-size:17px; padding-right:4px; }
   #totalBar { display:none; flex-wrap:wrap; justify-content:space-between; align-items:baseline; padding:16px 18px; border-top:3px double #4a4e5c; background:#191c24; }
   #totalWord { font:600 17px system-ui; color:#c4c7d1; } #totalAmt { font:700 30px system-ui; letter-spacing:-.01em; font-variant-numeric:tabular-nums; }
   #totalBar.clear #totalAmt { color:#5ff0bb; font-size:26px; }
@@ -101,8 +110,9 @@
 <div class="panel" id="notePanel">
   <div id="noteHead"><div><h2 id="noteTitle">Note</h2><p id="noteSub"></p></div><button onclick="closePanel('notePanel')" aria-label="Close">×</button></div>
   <div class="sheet">
+  <div id="colHead"><span>What for</span><span>Amount</span></div>
   <div id="noteText"></div>
-  <div id="addRow"><input id="newItem" placeholder="Add to the list" enterkeyhint="done"><button onclick="addItem()" aria-label="Add">+</button></div>
+  <div id="addRow"><input id="newItem" placeholder="Add to the list" enterkeyhint="done"><input id="newAmt" class="amt" inputmode="decimal" placeholder="$0" aria-label="Amount to add" enterkeyhint="done"><button onclick="addItem()" aria-label="Add">+</button></div>
   <div id="totalBar"><span id="totalWord">Total</span><b id="totalAmt"></b><span id="paidNote"></span></div>
   </div>
   <p id="totalNote"></p>
@@ -171,8 +181,8 @@ $('cam').addEventListener('click', () => { if (window.Android) Android.takePhoto
 // --- panels ---
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 window.closePanel = id => { $(id).classList.remove('on'); if (id === 'settings' && window.Android) Android.settingsShown(false); };
-window.showNote = (title, text, pics) => { $('noteTitle').textContent = title; 
-  $('noteText').innerHTML = ''; (text || '').split('\n').forEach(l => { if (l.trim()) addRow(l); });
+window.showNote = (title, text, pics) => { $('noteTitle').textContent = title;
+  drawList(text || '');
   const box = $('notePics'); box.innerHTML = ''; (pics || []).forEach((u, i) => {
     const d = document.createElement('div'); d.className = 'pic';
     const im = document.createElement('img'); const th = u.replace(/\/(star_[^\/]+)$/, '/thumb_$1'); im.src = th; im.onerror = () => { if (im.src !== u) im.src = u; };
@@ -183,7 +193,7 @@ window.showNote = (title, text, pics) => { $('noteTitle').textContent = title;
   $('picsHead').textContent = 'Photos (' + (pics || []).length + ')'; $('picsHead').style.display = (pics && pics.length) ? 'block' : 'none';
   $('notePanel').classList.add('on'); document.querySelectorAll('#noteText textarea').forEach(fit); showTotal(); };
 // --- the total under the list: the app adds it up every time a line changes ---
-window.flipTotal = () => { Android.flipTotal($('noteTitle').textContent); showTotal(); };
+window.flipTotal = () => { const text = listRows().map(rowText).join('\n'); Android.flipTotal($('noteTitle').textContent); drawList(text); showTotal(); document.querySelectorAll('#noteText textarea').forEach(fit); };
 window.emailPics = which => Android.sharePhotos($('noteTitle').textContent, which || String(bigNum));
 function showTotal(){ if (!window.Android || !Android.noteTotal) return;
   const rows = listRows(); const t = JSON.parse(Android.noteTotal($('noteTitle').textContent, rows.map(rowText).join('\n')));
@@ -196,24 +206,36 @@ function showTotal(){ if (!window.Android || !Android.noteTotal) return;
   $('totalBtn').textContent = t.on ? 'Hide the total' : 'Add this list up';
   const odd = t.on ? t.skipped.concat(t.totalLines) : []; rows.forEach((d, i) => d.classList.toggle('odd', odd.includes(i)));
   const say = []; if (t.on && t.totalLines.length) say.push('Lines that start with "Total" are not counted. If one is really a payment, take the word "Total" off it. If not, tap the X.');
-  if (t.on && t.skipped.length) say.push('The orange lines have a number I could not be sure of. Put a $ in front of the amount.');
+  if (t.on && t.skipped.length) say.push('The orange lines have a number I could not be sure of. Type it in the Amount box.');
   $('totalNote').textContent = say.join(' '); $('totalNote').style.display = say.length ? 'block' : 'none'; }
 // --- change the list by hand: tap a line to edit it, X to take it off, + to add one ---
 const fit = a => { a.style.height = 'auto'; a.style.height = (a.scrollHeight + 2) + 'px'; };
-const listRows = () => [...document.querySelectorAll('#noteText .item')].filter(d => d.querySelector('textarea').value.trim());
-const rowText = d => (d.classList.contains('done') ? '\u2713 ' : '') + d.querySelector('textarea').value.trim();
+// A money folder is a sheet: "What for" and "Amount" columns. Underneath it's still plain lines, so typing and talking work on the same list.
+let sheet = false;
+const lineOf = (item, amt) => sheet ? Android.noteJoin(item, amt) : item.trim();
+const listRows = () => [...document.querySelectorAll('#noteText .item')].filter(d => d.dataset.line);
+const rowText = d => (d.classList.contains('done') ? '\u2713 ' : '') + d.dataset.line;
+function drawList(text){ const A = window.Android; sheet = !!(A && A.noteTotal && JSON.parse(A.noteTotal($('noteTitle').textContent, text)).on);
+  $('notePanel').classList.toggle('grid', sheet); $('newItem').placeholder = sheet ? 'What for' : 'Add to the list';
+  $('noteText').innerHTML = ''; text.split('\n').forEach(l => { if (l.trim()) addRow(l); }); }
 function saveList(){ const text = listRows().map(rowText).join('\n');
   if (window.Android && Android.saveNoteText) Android.saveNoteText($('noteTitle').textContent, text); showTotal(); }
 function addRow(line){ const d = document.createElement('div'); d.className = 'item';
-  const a = document.createElement('textarea'); a.rows = 1; const paid = /^\s*\u2713/.test(line); a.value = line.replace(/^\s*\u2713\s*/, ''); d.classList.toggle('done', paid); a.setAttribute('enterkeyhint', 'done');
-  a.oninput = () => { if (a.value.includes('\n')) a.value = a.value.replace(/\n/g, ' '); fit(a); saveList(); };
-  a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); a.blur(); } };
+  const paid = /^\s*\u2713/.test(line); line = line.replace(/^\s*\u2713\s*/, '').trim(); d.classList.toggle('done', paid); d.dataset.line = line;
+  const c = sheet ? JSON.parse(Android.noteCells(line)) : { item:line, amt:'', calc:'' };
+  const a = document.createElement('textarea'); a.rows = 1; a.value = c.item; a.setAttribute('enterkeyhint', 'done'); a.setAttribute('aria-label', 'What for');
+  const m = document.createElement('input'); m.className = 'amt'; m.inputMode = 'decimal'; m.value = c.amt; m.placeholder = c.calc || '$0'; m.setAttribute('aria-label', 'Amount'); m.setAttribute('enterkeyhint', 'done');
+  const changed = () => { d.dataset.line = lineOf(a.value, m.value); if (sheet) m.placeholder = m.value ? '' : JSON.parse(Android.noteCells(d.dataset.line)).calc || '$0'; saveList(); };
+  a.oninput = () => { if (a.value.includes('\n')) a.value = a.value.replace(/\n/g, ' '); fit(a); changed(); };
+  m.oninput = changed;
+  a.onkeydown = m.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
   const x = document.createElement('button'); x.textContent = '\u00d7'; x.setAttribute('aria-label', 'Remove'); x.onclick = () => { d.remove(); saveList(); };
   const p = document.createElement('button'); p.className = 'paid'; p.innerHTML = '<span></span>'; p.firstChild.textContent = paid ? 'Paid \u2713' : 'Paid'; p.setAttribute('aria-pressed', paid);
-  p.onclick = () => { const on = d.classList.toggle('done'); p.setAttribute('aria-pressed', on); p.firstChild.textContent = on ? 'Paid \u2713' : 'Paid'; saveList(); };
-  d.appendChild(a); d.appendChild(p); d.appendChild(x); $('noteText').appendChild(d); return a; }
-window.addItem = () => { const i = $('newItem'), v = i.value.trim(); if (!v) return; fit(addRow(v)); i.value = ''; saveList(); i.focus(); };
-$('newItem').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
+  p.onclick = () => { const on = d.classList.toggle('done'); p.setAttribute('aria-pressed', on); saveList(); };
+  d.appendChild(a); if (sheet) d.appendChild(m); d.appendChild(p); d.appendChild(x); $('noteText').appendChild(d); return a; }
+window.addItem = () => { const i = $('newItem'), m = $('newAmt'), v = lineOf(i.value, m.value); if (!v) return; fit(addRow(v)); i.value = m.value = ''; saveList(); (sheet ? m : i).focus(); };
+$('newItem').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (sheet && !$('newAmt').value) $('newAmt').focus(); else addItem(); } });
+$('newAmt').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
 // Delete takes two taps so a photo isn't lost by accident.
 let delArmed = false, bigNum = 1;
 function resetDel(){ delArmed = false; $('delPic').textContent = 'Delete photo'; }

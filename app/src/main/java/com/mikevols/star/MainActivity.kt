@@ -140,6 +140,8 @@ class MainActivity : Activity() {
             tools.showNoteNow(key)
         }
         @JavascriptInterface fun noteTotal(title: String, text: String): String = tools.totalFor(title, text)
+        @JavascriptInterface fun noteCells(line: String): String = tools.cells(line)
+        @JavascriptInterface fun noteJoin(item: String, amt: String): String = Totals.join(item, amt)
         @JavascriptInterface fun flipTotal(title: String) = tools.flipTotal(title)
         @JavascriptInterface fun saveNoteText(title: String, text: String) = tools.handEdit(title, text)
         @JavascriptInterface fun settingsShown(open: Boolean) = main.post {
