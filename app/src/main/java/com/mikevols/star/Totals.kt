@@ -8,8 +8,15 @@ import java.math.RoundingMode
  * No Android here, so test/run.sh can check it.
  */
 object Totals {
-    /** [cents] is the sum. [counted] = lines that went in. [skipped] = line numbers (from 0) with a number she couldn't be sure of. */
-    class Sum(val cents: Long, val counted: Int, val skipped: List<Int>, val totalLines: List<Int>)
+    /** How a paid (crossed off) line is kept in the list. */
+    const val PAID = "✓ "
+    fun isPaid(line: String) = line.trimStart().startsWith("✓")
+    fun bare(line: String) = line.trim().removePrefix("✓").trim()
+
+    /** [cents] is what's still owed: paid lines are left out and add up in [paidCents]. [counted] = unpaid lines that went in. [skipped] = line numbers (from 0) with a number she couldn't be sure of. */
+    class Sum(val cents: Long, val counted: Int, val skipped: List<Int>, val totalLines: List<Int>, val paidCents: Long = 0, val paidCount: Int = 0) {
+        val paidInFull get() = paidCount > 0 && counted == 0 && skipped.isEmpty()
+    }
 
     private val totalLine = Regex("""^\W*((running|grand|new|current|sub)[ -]?)?total\b.*""", RegexOption.IGNORE_CASE)
     private const val NUM = """(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"""
@@ -49,16 +56,44 @@ object Totals {
     }
 
     fun of(text: String): Sum {
-        var sum = 0L; var n = 0; val skipped = mutableListOf<Int>(); val totals = mutableListOf<Int>()
+        var sum = 0L; var n = 0; var paid = 0L; var paidN = 0; val skipped = mutableListOf<Int>(); val totals = mutableListOf<Int>()
         text.lines().filter { it.isNotBlank() }.forEachIndexed { i, l ->
             if (isTotalLine(l)) { totals += i; return@forEachIndexed }
+            if (isPaid(l)) { paid += amount(bare(l)) ?: 0; paidN++; return@forEachIndexed }
             val a = amount(l)
             if (a != null) { sum += a; n++ } else if (l.any { it.isDigit() }) {
                 var rest = l; notMoney.forEach { rest = it.replace(rest, " ") }
                 if (rest.any { it.isDigit() }) skipped += i
             }
         }
-        return Sum(sum, n, skipped, totals)
+        return Sum(sum, n, skipped, totals, paid, paidN)
+    }
+
+    /**
+     * Which line he means: "all", "last", "#2" (line 2), its words, or its amount ("the 125"). [paid] = only look at lines
+     * that are (or aren't) paid. Several that differ come back together, so she can ask; exact twins give just the first.
+     */
+    fun find(lines: List<String>, which: String, paid: Boolean? = null): List<Int> {
+        val ok = lines.indices.filter { (paid == null || isPaid(lines[it]) == paid) && !(paid != null && isTotalLine(bare(lines[it]))) }
+        val w = bare(which).lowercase()
+        if (w in setOf("all", "everything", "every one", "all of them")) return ok
+        if (w in setOf("last", "last one", "the last one")) return listOfNotNull(ok.lastOrNull())
+        Regex("""^(?:#|line\s+#?)\s*(\d+)$""").find(w)?.let { m -> return listOf(m.groupValues[1].toInt() - 1).filter { it in ok } }
+        fun flat(s: String) = bare(s).lowercase().replace(Regex("""[$,.:]+(?=\s|$)|[$,]"""), "").removePrefix("the ").trim()
+        val f = flat(which); if (f.isEmpty()) return emptyList()
+        var hits = ok.filter { flat(lines[it]) == f }
+        if (hits.isEmpty()) hits = ok.filter { Regex("(^|\\W)" + Regex.escape(f) + "($|\\W)").containsMatchIn(flat(lines[it])) }
+        if (hits.isEmpty()) amount(which)?.let { a -> hits = ok.filter { amount(bare(lines[it])) == a } }
+        return if (hits.map { flat(lines[it]) }.distinct().size == 1) hits.take(1) else hits
+    }
+
+    /** The list as a spreadsheet file: item, amount, paid, then what's owed. */
+    fun csv(text: String): String {
+        fun q(s: String) = "\"" + s.replace("\"", "\"\"").let { if (it.firstOrNull() in setOf('=', '+', '@')) "'$it" else it } + "\""
+        fun m(c: Long) = BigDecimal(c).movePointLeft(2).setScale(2).toPlainString()
+        val lines = text.lines().filter { it.isNotBlank() && !isTotalLine(it) }; val s = of(lines.joinToString("\n"))
+        return (listOf("Item,Amount,Paid") + lines.map { l -> q(bare(l)) + "," + (amount(bare(l))?.let(::m) ?: "") + "," + (if (isPaid(l)) "Yes" else "No") } +
+            listOf("Paid so far,${m(s.paidCents)},", "Still owed,${m(s.cents)}," + (if (s.paidInFull) "Paid in full" else ""))).joinToString("\r\n") + "\r\n"
     }
 
     fun money(cents: Long): String {

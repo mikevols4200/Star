@@ -41,13 +41,34 @@
   .row button { background:none; border:1px solid #44444f; color:#fff; border-radius:8px; padding:8px 10px; font-size:13px; flex:none; }
   .status { min-height:20px; font-size:14px; color:#2ee6a6; margin-top:8px; white-space:pre-wrap; }
   #notePanel pre { white-space:pre-wrap; font:18px/1.6 system-ui, sans-serif; background:#121218; border-radius:12px; padding:16px; flex:1; overflow:auto; }
-  #noteText .item { display:flex; align-items:flex-start; gap:8px; margin-bottom:8px; }
-  #noteText textarea, .panel #newItem { flex:1; min-width:0; font:18px/1.4 system-ui, sans-serif; color:#fff; background:#121218; border:1px solid #33333d; border-radius:10px; padding:10px 12px; margin:0; resize:none; overflow:hidden; user-select:text; }
-  #noteText .item button, #addRow button { flex:none; width:48px; height:48px; border-radius:10px; border:1px solid #44444f; background:none; color:#fff; font-size:22px; }
-  #addRow { display:flex; gap:8px; margin:0 0 8px; } #addRow button { background:#2ee6a6; color:#062018; border:0; }
-  #totalBar { display:none; justify-content:space-between; align-items:baseline; margin:12px 0 4px; padding:14px 16px; border-radius:12px; background:#15301f; font:700 22px system-ui; }
-  #totalBar b { font-size:28px; } #totalNote { display:none; color:#ffc46b; opacity:1 !important; }
-  #noteText .item.odd textarea { border-color:#ffb347; }
+  /* a folder reads like a ledger page: numbered lines, one sheet, the total ruled off at the bottom */
+  #notePanel { background:#0b0c10; backdrop-filter:none; padding-left:16px; padding-right:16px; }
+  #noteHead { display:flex; align-items:center; gap:12px; padding:2px 2px 14px; }
+  #noteHead div { flex:1; min-width:0; } #noteHead h2 { font-size:26px; line-height:1.2; letter-spacing:-.01em; margin:0; overflow-wrap:anywhere; }
+  #noteSub { font-size:15px !important; opacity:1 !important; color:#9a9ca8; margin:3px 0 0 !important; }
+  #noteHead button { flex:none; width:48px; height:48px; border-radius:50%; border:0; background:#1b1d25; color:#d6d8e0; font-size:24px; line-height:1; }
+  .sheet { flex:none; background:#14161c; border:1px solid #262933; border-radius:16px; overflow:hidden; }
+  #noteText { counter-reset:line; }
+  #noteText .item { counter-increment:line; display:flex; align-items:center; min-height:58px; border-bottom:1px solid #262933; }
+  #noteText .item::before { content:counter(line); flex:none; width:40px; text-align:center; font:500 14px system-ui; color:#80838f; font-variant-numeric:tabular-nums; }
+  #noteText textarea, .panel #newItem { flex:1; min-width:0; font:18px/1.4 system-ui, sans-serif; font-variant-numeric:tabular-nums; color:#f3f4f7; background:none; border:0; border-radius:0; outline:0; padding:14px 8px 14px 0; margin:0; resize:none; overflow:hidden; user-select:text; }
+  #noteText textarea:focus { color:#fff; box-shadow:inset 0 -2px #2ee6a6; }
+  #noteText .item button { flex:none; width:46px; height:56px; border:0; background:none; color:#80838f; font-size:22px; }
+  #noteText .item .paid { display:none; width:auto; padding:0 2px 0 8px; }
+  #noteText .item .paid span { display:block; min-width:66px; padding:8px 12px; border-radius:18px; border:1px solid #474b59; color:#d6d8e0; font:600 14px system-ui; }
+  #noteText.money .item .paid, #noteText .item.done .paid { display:block; }
+  #noteText .item.done .paid span { background:#17392c; border-color:#17392c; color:#5ff0bb; }
+  #noteText .item.done textarea { text-decoration:line-through; color:#80838f; }
+  #noteText .item.odd { box-shadow:inset 3px 0 #ffb347; }
+  #addRow { display:flex; align-items:center; min-height:58px; padding-left:40px; }
+  .panel #newItem::placeholder { color:#80838f; }
+  #addRow button { flex:none; width:62px; height:56px; border:0; background:none; color:#2ee6a6; font-size:28px; }
+  #totalBar { display:none; flex-wrap:wrap; justify-content:space-between; align-items:baseline; padding:16px 18px; border-top:3px double #4a4e5c; background:#191c24; }
+  #totalWord { font:600 17px system-ui; color:#c4c7d1; } #totalAmt { font:700 30px system-ui; letter-spacing:-.01em; font-variant-numeric:tabular-nums; }
+  #totalBar.clear #totalAmt { color:#5ff0bb; font-size:26px; }
+  #paidNote { display:none; flex-basis:100%; font-size:15px; color:#9a9ca8; margin-top:4px; }
+  #totalNote { display:none; color:#ffc46b; opacity:1 !important; margin:12px 2px 0 !important; }
+  #totalBtn { background:none; color:#9a9ca8; font-weight:500; font-size:15px; margin-top:4px; }
   #notePics { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin:10px 0; max-height:45vh; overflow:auto; }
   #notePics .pic { position:relative; } #notePics img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; display:block; }
   #notePics .num { position:absolute; top:4px; left:4px; min-width:24px; height:24px; border-radius:12px; background:rgba(0,0,0,.72); color:#fff; font:700 14px/24px system-ui; text-align:center; padding:0 6px; }
@@ -77,11 +98,12 @@
   <div id="movePic"><button onclick="movePic(event,-1)">◀ Move earlier</button><button onclick="movePic(event,1)">Move later ▶</button></div>
   <button id="sendPic" onclick="event.stopPropagation(); emailPics(); closeBig();">Email (25%)</button></div>
 <div class="panel" id="notePanel">
-  <h2 id="noteTitle">Note</h2>
-  <h3 class="sec">Notes</h3>
+  <div id="noteHead"><div><h2 id="noteTitle">Note</h2><p id="noteSub"></p></div><button onclick="closePanel('notePanel')" aria-label="Close">×</button></div>
+  <div class="sheet">
   <div id="noteText"></div>
   <div id="addRow"><input id="newItem" placeholder="Add to the list" enterkeyhint="done"><button onclick="addItem()" aria-label="Add">+</button></div>
-  <div id="totalBar"><span>Total</span><b id="totalAmt"></b></div>
+  <div id="totalBar"><span id="totalWord">Total</span><b id="totalAmt"></b><span id="paidNote"></span></div>
+  </div>
   <p id="totalNote"></p>
   <button class="btn" id="totalBtn" onclick="flipTotal()">Add this list up</button>
   <h3 class="sec" id="picsHead">Photos</h3>
@@ -157,15 +179,19 @@ window.showNote = (title, text, pics) => { $('noteTitle').textContent = title;
     const n = document.createElement('div'); n.className = 'num'; n.textContent = i + 1;
     d.appendChild(im); d.appendChild(n); box.appendChild(d); });
   $('sendAll').style.display = (pics && pics.length) ? 'block' : 'none';
-  $('picsHead').textContent = (pics && pics.length) ? 'Photos (' + pics.length + ')' : 'Photos: none yet';
+  $('picsHead').textContent = 'Photos (' + (pics || []).length + ')'; $('picsHead').style.display = (pics && pics.length) ? 'block' : 'none';
   $('notePanel').classList.add('on'); document.querySelectorAll('#noteText textarea').forEach(fit); showTotal(); };
 // --- the total under the list: the app adds it up every time a line changes ---
 window.flipTotal = () => { Android.flipTotal($('noteTitle').textContent); showTotal(); };
 window.emailPics = which => Android.sharePhotos($('noteTitle').textContent, which || String(bigNum));
 function showTotal(){ if (!window.Android || !Android.noteTotal) return;
-  const rows = [...document.querySelectorAll('#noteText .item')].filter(d => d.querySelector('textarea').value.trim());
-  const t = JSON.parse(Android.noteTotal($('noteTitle').textContent, rows.map(d => d.querySelector('textarea').value.trim()).join('\n')));
-  $('totalBar').style.display = t.on ? 'flex' : 'none'; $('totalAmt').textContent = t.total;
+  const rows = listRows(); const t = JSON.parse(Android.noteTotal($('noteTitle').textContent, rows.map(rowText).join('\n')));
+  $('totalBar').style.display = t.on ? 'flex' : 'none'; $('totalAmt').textContent = t.paidInFull ? 'Paid in full' : t.total;
+  $('totalBar').classList.toggle('clear', t.paidInFull); $('noteText').classList.toggle('money', t.on);
+  document.querySelectorAll('#noteText .item').forEach(d => { d.querySelector('.paid span').textContent = d.classList.contains('done') ? (t.on ? 'Paid \u2713' : 'Done \u2713') : 'Paid'; });
+  const n = rows.length, dn = rows.filter(d => d.classList.contains('done')).length;
+  $('noteSub').textContent = !n ? 'Nothing in it yet' : n + (n === 1 ? ' line' : ' lines') + (dn ? ', ' + dn + (t.on ? ' paid' : ' crossed off') : '');
+  $('paidNote').textContent = 'Paid so far: ' + t.paid; $('paidNote').style.display = t.on && t.paid ? 'block' : 'none';
   $('totalBtn').textContent = t.on ? 'Hide the total' : 'Add this list up';
   const odd = t.on ? t.skipped.concat(t.totalLines) : []; rows.forEach((d, i) => d.classList.toggle('odd', odd.includes(i)));
   const say = []; if (t.on && t.totalLines.length) say.push('Lines that start with "Total" are not counted. If one is really a payment, take the word "Total" off it. If not, tap the X.');
@@ -173,14 +199,18 @@ function showTotal(){ if (!window.Android || !Android.noteTotal) return;
   $('totalNote').textContent = say.join(' '); $('totalNote').style.display = say.length ? 'block' : 'none'; }
 // --- change the list by hand: tap a line to edit it, X to take it off, + to add one ---
 const fit = a => { a.style.height = 'auto'; a.style.height = (a.scrollHeight + 2) + 'px'; };
-function saveList(){ const text = [...document.querySelectorAll('#noteText textarea')].map(a => a.value.trim()).filter(Boolean).join('\n');
+const listRows = () => [...document.querySelectorAll('#noteText .item')].filter(d => d.querySelector('textarea').value.trim());
+const rowText = d => (d.classList.contains('done') ? '\u2713 ' : '') + d.querySelector('textarea').value.trim();
+function saveList(){ const text = listRows().map(rowText).join('\n');
   if (window.Android && Android.saveNoteText) Android.saveNoteText($('noteTitle').textContent, text); showTotal(); }
 function addRow(line){ const d = document.createElement('div'); d.className = 'item';
-  const a = document.createElement('textarea'); a.rows = 1; a.value = line; a.setAttribute('enterkeyhint', 'done');
+  const a = document.createElement('textarea'); a.rows = 1; const paid = /^\s*\u2713/.test(line); a.value = line.replace(/^\s*\u2713\s*/, ''); d.classList.toggle('done', paid); a.setAttribute('enterkeyhint', 'done');
   a.oninput = () => { if (a.value.includes('\n')) a.value = a.value.replace(/\n/g, ' '); fit(a); saveList(); };
   a.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); a.blur(); } };
   const x = document.createElement('button'); x.textContent = '\u00d7'; x.setAttribute('aria-label', 'Remove'); x.onclick = () => { d.remove(); saveList(); };
-  d.appendChild(a); d.appendChild(x); $('noteText').appendChild(d); return a; }
+  const p = document.createElement('button'); p.className = 'paid'; p.innerHTML = '<span></span>'; p.firstChild.textContent = paid ? 'Paid \u2713' : 'Paid'; p.setAttribute('aria-pressed', paid);
+  p.onclick = () => { const on = d.classList.toggle('done'); p.setAttribute('aria-pressed', on); p.firstChild.textContent = on ? 'Paid \u2713' : 'Paid'; saveList(); };
+  d.appendChild(a); d.appendChild(p); d.appendChild(x); $('noteText').appendChild(d); return a; }
 window.addItem = () => { const i = $('newItem'), v = i.value.trim(); if (!v) return; fit(addRow(v)); i.value = ''; saveList(); i.focus(); };
 $('newItem').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
 // Delete takes two taps so a photo isn't lost by accident.

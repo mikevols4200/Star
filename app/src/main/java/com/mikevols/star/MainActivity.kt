@@ -291,7 +291,7 @@ class MainActivity : Activity() {
         main.removeCallbacksAndMessages(null)
         live.stopMic()
         // Setting an alarm or opening a map covers Star for a moment: let her finish saying so.
-        if (live.active && live.lastTool in setOf("set_alarm", "set_timer", "show_on_screen", "share_photos") && now() - live.lastToolAt < 8000)
+        if (live.active && live.lastTool in setOf("set_alarm", "set_timer", "show_on_screen", "share_photos", "make_spreadsheet") && now() - live.lastToolAt < 8000)
             main.postDelayed({ if (!resumed) live.close() }, 12_000)
         else live.close()
         try { recognizer?.cancel() } catch (e: Exception) {}

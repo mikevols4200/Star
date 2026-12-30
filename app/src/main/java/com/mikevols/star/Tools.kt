@@ -80,6 +80,12 @@ class Tools(
             props("title" to str("Note name."), "line" to str("The line, or words from it, to remove.")), "title", "line"))
         put(tool("show_note", "Open a note on the screen so Bone can look at it, and return its text.",
             props("title" to str("Note name.")), "title"))
+        put(tool("mark_paid", "Cross a line off a folder's list because it's been paid (or, on a materials or to-do list, got or done). Paid lines come out of the total. Set paid to false to put one back.",
+            props("title" to str("Folder name."), "which" to str("The line's words or amount, like '125' or 'Monday'. '#2' means the second line. 'last' or 'all' work too."), "paid" to bool("true to cross off, false to undo. Default true.")), "title", "which"))
+        put(tool("change_line", "Change one line in a folder's list, like fixing an amount or adding a day to it. The rest stays put.",
+            props("title" to str("Folder name."), "which" to str("The line's words or amount now, or '#2' for the second line, or 'last'."), "new_text" to str("What the whole line should say.")), "title", "which", "new_text"))
+        put(tool("make_spreadsheet", "Make a real spreadsheet file from a folder's list (item, amount, paid, what's owed) and open the share menu so he can save, email or open it in Sheets or Excel.",
+            props("title" to str("Folder name.")), "title"))
         put(tool("folder_total", "Turn a folder's running total on or off, or just get the total. The app does the adding and shows it under the list. Use 'on' when he wants a list added up, 'get' when he asks what it comes to.",
             props("title" to str("Folder name."), "do" to str("on, off or get")), "title", "do"))
         put(tool("list_notes", "List the names of all saved notes.", props()))
@@ -143,6 +149,9 @@ class Tools(
             "add_to_note" -> addToNote(input.getString("title"), input.getString("text"))
             "remove_from_note" -> removeFromNote(input.getString("title"), input.getString("line"))
             "show_note" -> showNote(input.getString("title"))
+            "mark_paid" -> markPaid(input.getString("title"), input.getString("which"), input.optBoolean("paid", true))
+            "change_line" -> changeLine(input.getString("title"), input.getString("which"), input.getString("new_text"))
+            "make_spreadsheet" -> makeSheet(input.getString("title"))
             "folder_total" -> folderTotal(input.getString("title"), input.optString("do", "get"))
             "list_notes" -> listNotes()
             "clear_notes" -> { val all = store.notes(); val key = store.findNoteKey(input.getString("title"))
@@ -607,6 +616,43 @@ class Tools(
         return "Added to '$key'. It now reads:\n$updated${totalSays(key)}"
     }
 
+    private fun whichOne(key: String, lines: List<String>, hit: List<Int>, asked: String) =
+        if (hit.isEmpty()) "Nothing changed: no line matches '$asked' in '$key'. It reads:\n${lines.joinToString("\n")}"
+        else "Nothing changed: more than one line matches '$asked'. Ask which he means, then use its number: " + hit.joinToString("; ") { "#${it + 1} '${Totals.bare(lines[it])}'" }
+
+    @Synchronized private fun markPaid(title: String, which: String, paid: Boolean): String {
+        val all = store.notes(); val key = store.findNoteKey(title) ?: return "No folder called '$title'."
+        val lines = all.getString(key).lines().filter { it.isNotBlank() }; val hit = Totals.find(lines, which, !paid)
+        val every = Totals.bare(which).lowercase().let { it.startsWith("all") || it.startsWith("every") }
+        if (hit.isEmpty() || (hit.size > 1 && !every)) return whichOne(key, lines, hit, which)
+        val now = lines.mapIndexed { i, l -> if (i !in hit) l else if (paid) Totals.PAID + Totals.bare(l) else Totals.bare(l) }.joinToString("\n")
+        all.put(key, now); store.saveNotes(all); onShowNote(key, now)
+        return (if (paid) "Crossed off: " else "Put back: ") + hit.joinToString("; ") { Totals.bare(lines[it]) } + "." + totalSays(key)
+    }
+
+    @Synchronized private fun changeLine(title: String, which: String, text: String): String {
+        val all = store.notes(); val key = store.findNoteKey(title) ?: return "No folder called '$title'."
+        val lines = all.getString(key).lines().filter { it.isNotBlank() }; val hit = Totals.find(lines, which)
+        if (hit.size != 1) return whichOne(key, lines, hit, which)
+        val new = Totals.bare(text.replace("\n", " "))
+        if (new.isBlank() || (store.addsUp(key) && Totals.isTotalLine(new))) return "Nothing changed: the app writes the total itself, so don't put 'total' on a line."
+        val now = lines.mapIndexed { i, l -> if (i != hit[0]) l else if (Totals.isPaid(l)) Totals.PAID + new else new }.joinToString("\n")
+        all.put(key, now); store.saveNotes(all); onShowNote(key, now)
+        return "Changed '${Totals.bare(lines[hit[0]])}' to '$new'.${totalSays(key)}"
+    }
+
+    private fun makeSheet(title: String): String {
+        val key = store.findNoteKey(title) ?: return "No folder called '$title'."
+        val text = store.notes().optString(key, ""); if (text.isBlank()) return "'$key' has nothing in it to put in a spreadsheet."
+        val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs() }
+        val f = java.io.File(dir, key.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifBlank { "list" } + ".csv"); f.writeText("\uFEFF" + Totals.csv(text))
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        val send = Intent(Intent.ACTION_SEND).setType("text/csv").putExtra(Intent.EXTRA_SUBJECT, key).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newUri(ctx.contentResolver, key, uri)
+        ctx.startActivity(Intent.createChooser(send, "$key spreadsheet").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        return "Made the '$key' spreadsheet and opened the share menu. He picks where it goes: Drive, email, Sheets."
+    }
+
     private fun noTotals(text: String) = text.trim().lines().filterNot { Totals.isTotalLine(it) }.joinToString("\n")
 
     /** What the brain is told about a folder's total. Empty for folders that don't add up. */
@@ -614,7 +660,9 @@ class Tools(
         if (!store.addsUp(key)) return ""
         val lines = store.notes().optString(key, "").lines().filter { it.isNotBlank() }; val s = Totals.of(lines.joinToString("\n"))
         val odd = s.skipped + s.totalLines
-        return "\nTOTAL, added up by the app and already on his screen: ${Totals.money(s.cents)} from ${s.counted} line${if (s.counted == 1) "" else "s"}. Tell him that total; don't add it up yourself or write it in the list." +
+        if (s.paidInFull) return "\n(✓ = paid.) PAID IN FULL: every line is paid, ${Totals.money(s.paidCents)} in all, and his screen says so. Tell him."
+        return "\n(✓ = paid.) TOTAL still owed, added up by the app and already on his screen: ${Totals.money(s.cents)} from ${s.counted} unpaid line${if (s.counted == 1) "" else "s"}" +
+            (if (s.paidCount > 0) ", with ${Totals.money(s.paidCents)} already paid" else "") + ". Tell him that total; don't add it up yourself or write it in the list." +
             (if (odd.isEmpty()) "" else " NOT counted, so mention it: ${odd.joinToString("; ") { "'" + lines[it] + "'" }}.")
     }
 
@@ -629,6 +677,7 @@ class Tools(
     fun totalFor(title: String, text: String): String {
         val on = store.addsUp(title); val s = Totals.of(text)
         return JSONObject().put("on", on).put("total", Totals.money(s.cents)).put("counted", s.counted)
+            .put("paidInFull", s.paidInFull).put("paid", if (s.paidCount > 0) Totals.money(s.paidCents) else "")
             .put("skipped", JSONArray(s.skipped)).put("totalLines", JSONArray(s.totalLines)).toString()
     }
     fun flipTotal(title: String) = store.setAddsUp(title, !store.addsUp(title))
@@ -636,6 +685,12 @@ class Tools(
     @Synchronized private fun removeFromNote(title: String, line: String): String {
         val all = store.notes(); val key = store.findNoteKey(title) ?: return "No note called '$title'."
         val lines = all.getString(key).lines(); val l = line.lowercase()
+        if (store.addsUp(key)) {        // money: only ever the one line he means
+            val real = lines.filter { it.isNotBlank() }; val hit = Totals.find(real, line)
+            if (hit.size != 1) return whichOne(key, real, hit, line)
+            val left = real.filterIndexed { i, _ -> i != hit[0] }.joinToString("\n"); all.put(key, left); store.saveNotes(all); onShowNote(key, left)
+            return "Removed '${Totals.bare(real[hit[0]])}'. '$key' now reads:\n$left${totalSays(key)}"
+        }
         val keep = lines.filterNot { l in it.lowercase() }
         if (keep.size == lines.size) return "Couldn't find '$line' in '$key'."
         val updated = keep.joinToString("\n"); all.put(key, updated); store.saveNotes(all); onShowNote(key, updated)
