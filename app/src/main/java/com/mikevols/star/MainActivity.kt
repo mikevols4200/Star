@@ -56,6 +56,7 @@ class MainActivity : Activity() {
             onTakePhoto = { purpose, note -> if (note.isNotBlank()) { photoNote = note; photoNoteUntil = System.currentTimeMillis() + 30 * 60_000L }
                 main.postDelayed({ openCamera(purpose) }, 2500) })
         brain = Brain(store, tools)
+        live = LiveVoice(store, tools, { brain.livePrompt(build) }, { brain.liveFunctions() }, liveUi)
 
         web = WebView(this)
         web.setBackgroundColor(0xFF050507.toInt())
@@ -113,6 +114,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         muteBeeps(false)
+        live.shutdown()
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
@@ -140,6 +142,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun saveNoteText(title: String, text: String) = tools.handEdit(title, text)
         @JavascriptInterface fun settingsShown(open: Boolean) = main.post {
             settingsOpen = open; clearTurn()
+            if (open) live.end() else if (live.active) { live.startMic(); return@post }
             if (open) { try { recognizer?.cancel() } catch (e: Exception) {}; ears.stop(); listening = false; muteBeeps(false) } else listenSoon(300)
         }
 
@@ -154,8 +157,10 @@ class MainActivity : Activity() {
                 .put("accounts", accounts)
                 .put("memory", JSONArray(store.memory))
                 .put("build", build)
-                .put("timing", timing)
-                .put("lastError", listOf(brain.lastError, voiceProblem.let { if (it.isBlank()) "" else "voice: $it" }).filter { it.isNotBlank() }.joinToString(" · "))
+                .put("live", store.live)
+                .put("liveVoice", store.liveVoice)
+                .put("timing", if (liveOn()) live.timing else timing)
+                .put("lastError", if (liveOn()) live.lastError else listOf(brain.lastError, voiceProblem.let { if (it.isBlank()) "" else "voice: $it" }).filter { it.isNotBlank() }.joinToString(" · "))
                 .toString()
         }
 
@@ -197,9 +202,18 @@ class MainActivity : Activity() {
 
         @JavascriptInterface fun chooseVoice() = main.post { this@MainActivity.chooseVoice() }
 
-        @JavascriptInterface fun newChat() { brain.clear() }
+        @JavascriptInterface fun newChat() { brain.clear(); main.post { live.close(forget = true); if (liveOn()) live.warm() } }
+
+        /** The "Live voice" switch. Returns what to tell him. */
+        @JavascriptInterface fun setLive(on: Boolean): String {
+            if (on && store.geminiKey.isBlank()) return "Live voice needs your Google key. Save it further down first."
+            store.live = on
+            main.post { brain.stop(); hushVoice(); quieted = false; busy = false; askId++; awake = false; clearTurn(); live.close(forget = true); if (on) live.warm() }
+            return if (on) "Live voice is ON. Google does it all, free. Tap Done, then say Hey Star." else "Live voice is OFF. Star is back to the old way: Claude and your fal or Google voice."
+        }
 
         @JavascriptInterface fun testBrain() {
+            if (liveOn()) { testLive(); return }
             thread {
                 js("window.settingsStatus && settingsStatus('Testing… this can take up to a minute.')")
                 val fal = speaker.falBalance()?.let { "fal voice credit: ${"$"}${"%.2f".format(it)}\n" } ?: if (store.falKey.isNotBlank()) "fal voice credit: fal won't show the balance to this key.\n" else ""
@@ -220,6 +234,28 @@ class MainActivity : Activity() {
     // ---------- hands-free listening: "Hey Star" ----------
     // While Star is open she listens all the time. In "waiting" she only reacts to her name.
     // Once woken, or right after she answers, she takes what's said next without the name.
+    // ----- live voice: Google hears him and talks back over one open line -----
+    private lateinit var live: LiveVoice
+    private fun liveOn() = store.live && store.geminiKey.isNotBlank()
+    private val liveUi = object : LiveVoice.Ui {
+        override fun mode(m: String) { setMode(m) }
+        override fun words(text: String, his: Boolean) { caption(text, his) }
+        override fun pulse() { js("window.wordPulse && wordPulse()") }
+        override fun ended() { main.post { awake = false; if (!speaking) setMode("idle"); caption("Say \"Hey Star\" when you need me."); listenSoon(150) } }
+        override fun failed(why: String) { main.post { awake = false; speak(why, plain = true) } }     // the phone's own voice: free, and works offline
+    }
+
+    private fun goLive(said: String, photo: ByteArray? = null) {
+        try { recognizer?.cancel() } catch (e: Exception) {}
+        listening = false; ears.stop(); awake = false; clearTurn()
+        live.start(said, photo, mic = resumed && !settingsOpen && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    }
+
+    private fun testLive() {
+        js("window.settingsStatus && settingsStatus('Testing the live voice…')")
+        main.post { live.close(forget = true); goLive("[Test from the settings screen. Say: Live voice is working, Bone.]") }
+    }
+
     private var awake = false          // next thing heard is for her, no "Hey Star" needed
     private var resumed = false
     private var lastHeard = 0L
@@ -243,6 +279,7 @@ class MainActivity : Activity() {
         super.onResume()
         resumed = true
         main.postDelayed({ listenSoon(0) }, 600)
+        if (liveOn()) main.postDelayed({ if (live.active) { if (!settingsOpen) live.startMic() } else live.warm() }, 300)
     }
 
     override fun onPause() {
@@ -250,6 +287,11 @@ class MainActivity : Activity() {
         try { player?.stop(); player?.release() } catch (e: Exception) {}
         player = null; speaking = false; ears.stop(); clipStart = 0L; quieted = false; playing = null; clearTurn()
         main.removeCallbacksAndMessages(null)
+        live.stopMic()
+        // Setting an alarm or opening a map covers Star for a moment: let her finish saying so.
+        if (live.active && live.lastTool in setOf("set_alarm", "set_timer", "show_on_screen", "share_photos") && now() - live.lastToolAt < 8000)
+            main.postDelayed({ if (!resumed) live.close() }, 12_000)
+        else live.close()
         try { recognizer?.cancel() } catch (e: Exception) {}
         listening = false
         muteBeeps(false)
@@ -258,6 +300,7 @@ class MainActivity : Activity() {
 
     /** Tapping the face wakes her up, in case it's too loud to say her name. */
     private fun micPressed() {
+        if (liveOn() && !speaking) { if (live.active) live.tap() else goLive("Hey Star."); return }
         when {
             speaking -> { interrupt(); clearTurn(); restart() }     // hush, and listen to him
             busy -> {}
@@ -277,7 +320,7 @@ class MainActivity : Activity() {
     }
 
     private fun listenNow() {
-        if (!resumed || listening || settingsOpen) return   // she listens while she talks too, so he can cut in
+        if (!resumed || listening || settingsOpen || live.active) return   // she listens while she talks too, so he can cut in
         if (ears.on) return                                 // the Ears have the microphone while she's making a sound
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             caption("Star needs the microphone to hear you. Allow it in Settings, Apps, Star, Permissions."); return
@@ -373,6 +416,7 @@ class MainActivity : Activity() {
                 if (m == null) { listenSoon(150); return }      // not for her
                 val rest = heard.substring(m.range.last + 1).trim()
                 lastHeard = System.currentTimeMillis()
+                if (liveOn()) { caption(heard, true); goLive(if (rest.length < 2) "Hey Star." else rest); return }
                 if (rest.length < 2) {                          // just "Hey Star"
                     awake = true
                     listenSoon(30)                              // keep taking down words; say hello only if he stops there
@@ -661,7 +705,8 @@ class MainActivity : Activity() {
         return out.ifEmpty { listOf(text) }
     }
 
-    private fun speak(text: String, voiceOverride: String? = null, ready: java.io.File? = null) {
+    private fun speak(text: String, voiceOverride: String? = null, ready: java.io.File? = null, plain: Boolean = false) {
+        if (liveOn() && voiceOverride == null && !plain) { goLive("[Note from the app. Tell Bone this in a few words: $text]"); return }
         streamEnd()
         caption(text)
         clearTurn()
@@ -672,8 +717,8 @@ class MainActivity : Activity() {
         if (ready != null) { synthDone = true; unsaid.add(text); playQueue.add(Clip(text, 1, ready)); playNext(); return }
         try { player?.release() } catch (e: Exception) {}; player = null
         tts?.stop()
-        val studio = if (voiceOverride != null) voiceOverride.endsWith("(en)") else (store.voiceMode == "studio" && store.falKey.isNotBlank())
-        val natural = studio || ((voiceOverride != null || store.voiceMode == "natural") && store.geminiKey.isNotBlank())
+        val studio = if (plain) false else if (voiceOverride != null) voiceOverride.endsWith("(en)") else (store.voiceMode == "studio" && store.falKey.isNotBlank())
+        val natural = !plain && studio || !plain && ((voiceOverride != null || store.voiceMode == "natural") && store.geminiKey.isNotBlank())
         if (!natural) { synthDone = true; unsaid.add(text); playQueue.add(Clip(text, 1, null)); playNext(); return }
         synthDone = false
         val parts = chunks(text)
@@ -821,7 +866,21 @@ class MainActivity : Activity() {
         restart()
     }
 
+    private fun chooseLive() {
+        val names = Speaker.VOICES.map { (n, d) -> "$n — $d${if (store.liveVoice == n) "  ✓" else ""}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Live voice: tap one to hear it")
+            .setItems(names) { _, i ->
+                store.liveVoice = Speaker.VOICES[i].first
+                live.close(forget = true)
+                goLive("[Bone just picked this voice for you. Say hey and ask how you sound, in one short sentence.]")
+                main.postDelayed({ chooseLive() }, 400)
+            }
+            .setNegativeButton("Done", null).show()
+    }
+
     private fun chooseVoice() {
+        if (liveOn()) { chooseLive(); return }
         AlertDialog.Builder(this)
             .setTitle("Star's voice")
             .setItems(arrayOf("Studio voices (fal, most human)", "Google voices (free, limited per day)", "Phone voices (robotic, always work)")) { _, i ->
@@ -989,6 +1048,7 @@ class MainActivity : Activity() {
             val ask = "Here's the photo I just took" + (if (photoPurpose.isNotBlank()) " ($photoPurpose)" else "") +
                 ". It's saved in Star as my last photo. Say in a few words what it is. Only read prices if I asked for pricing. " +
                 "If I've been talking about a job, ask if I want it in that job's folder."
+            if (liveOn()) { val small = shrink(f, 1280); main.post { busy = false; goLive(ask, small) }; return@thread }
             var problem = ""
             val id = askId
             val reply = try { brain.ask(ask, shrink(f, 1280)) } catch (e: Exception) { problem = e.message.orEmpty(); null }

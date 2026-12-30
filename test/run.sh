@@ -10,3 +10,5 @@ kotlinc -nowarn ../app/src/main/java/com/mikevols/star/BargeIn.kt BargeInTest.kt
 java -cp "$T/barge.jar" com.mikevols.star.BargeInTestKt
 kotlinc -nowarn -cp "$T/json.jar" "$T/Brain.kt" BrainTest.kt Base64.kt -include-runtime -d "$T/t.jar"
 java -cp "$T/t.jar:$T/json.jar" com.mikevols.star.BrainTestKt
+kotlinc -nowarn -cp "$T/json.jar" ../app/src/main/java/com/mikevols/star/BargeIn.kt ../app/src/main/java/com/mikevols/star/LiveWire.kt LiveTest.kt -include-runtime -d "$T/live.jar"
+java -cp "$T/live.jar:$T/json.jar" com.mikevols.star.LiveTestKt

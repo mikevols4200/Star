@@ -99,6 +99,15 @@ class Store(private val ctx: Context) {
         get() = prefs.getString("geminiModel", null)
         set(v) = prefs.edit().putString("geminiModel", v).apply()
 
+    /** The switch in settings: Google's live voice does the hearing, thinking and talking. */
+    var live: Boolean
+        get() = prefs.getBoolean("live", false)
+        set(v) = prefs.edit().putBoolean("live", v).apply()
+
+    var liveVoice: String
+        get() = prefs.getString("liveVoice", "Sulafat") ?: "Sulafat"
+        set(v) = prefs.edit().putString("liveVoice", v).apply()
+
     /** "natural" = Google's AI voice (free key), "phone" = the phone's built-in voice. */
     var voiceMode: String
         get() = prefs.getString("voiceMode", "natural") ?: "natural"
