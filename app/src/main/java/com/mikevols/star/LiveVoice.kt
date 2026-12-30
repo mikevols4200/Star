@@ -331,8 +331,9 @@ class LiveVoice(
         thread {
             var talking = false; var padded = false; var pulseAt = 0L
             while (me == speakerRun) {
-                val next = toPlay.poll(60, TimeUnit.MILLISECONDS)
+                val next = toPlay.peek()        // stays in line until it's in the speaker, so she counts as talking throughout
                 if (next == null) {
+                    Thread.sleep(15)
                     if (talking && !padded && !generating) {        // a bit of quiet pushes the last word out of the speaker's buffer
                         padded = true
                         val t = synchronized(trackLock) { track?.also { written += trackRate / 5 } }
@@ -342,7 +343,8 @@ class LiveVoice(
                 } else {
                     talking = true; padded = false
                     val my = flushNo; val (pcm, rate) = next
-                    val t = synchronized(trackLock) { if (track == null || trackRate != rate) makeTrack(rate); track } ?: continue
+                    val t = synchronized(trackLock) { if (my == flushNo && (track == null || trackRate != rate)) makeTrack(rate); track }
+                    if (t == null) { toPlay.remove(next); continue }
                     var i = 0; val step = rate / 50 * 2
                     while (i < pcm.size && me == speakerRun && my == flushNo) {
                         val n = minOf(step, pcm.size - i) and 1.inv(); if (n <= 0) break
@@ -359,6 +361,7 @@ class LiveVoice(
                         try { t.write(pcm, i, n) } catch (e: Exception) { break }
                         i += n
                     }
+                    toPlay.remove(next)
                 }
                 if (talking && now() - pulseAt > 230) { pulseAt = now(); ui.pulse() }
             }
