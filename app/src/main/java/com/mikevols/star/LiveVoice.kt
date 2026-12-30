@@ -106,6 +106,7 @@ class LiveVoice(
                 val next = lineNo
                 timer.schedule({ synchronized(lock) { if (lineNo == next && ws == null) dial(); Unit } }, 250, TimeUnit.MILLISECONDS)
             } else if (active) tell = why
+            Unit
         }
         tell?.let { fail(it) }
     }
