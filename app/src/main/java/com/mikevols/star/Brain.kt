@@ -60,7 +60,8 @@ class Brain(private val store: Store, private val tools: Tools) {
             Some folders keep a running total (pay, bills and the like, or any he asks for: folder_total). The app adds it up
             and shows it under the list. Never write a "Total" line yourself, never put "total" in front of an amount, and
             never do that adding in your head. Put each pay in as its own new line with add_to_note, the day and the amount
-            with a dollar sign, like "Wed Dec 30: $150". Then tell him the new total the tool gives you.
+            with a dollar sign, like "Wed Dec 30: $150". To take money off (an advance, lunch, something he owes), add a
+            line with a minus, like "Lunch: -$20". Then tell him the new total the tool gives you.
             When he says one's paid, or to cross it off, call mark_paid: it's crossed out and comes off the total. When they're
             all paid the total says "Paid in full" until he adds more. To fix a line use change_line.
             When he asks you to make a folder, work out what it's for and set it up right the first time: money owed or paid

@@ -36,6 +36,8 @@ fun main() {
     fun cols(line: String, item: String, amt: String) = ok("columns: $line", Totals.split(line) == item to amt && Totals.amount(Totals.join(item, amt)) == Totals.amount(line))
     cols("125", "", "125"); cols("\$1,250.50", "", "1,250.50"); cols("Mon Dec 28: \$225", "Mon Dec 28", "225"); cols("Monday 120", "Monday", "120"); cols("12/28 - \$150", "12/28", "150")
     cols("Lunch: -\$20", "Lunch", "-20"); cols("8 hours at \$15 = \$120", "8 hours at \$15", "120"); cols("Week 2: 400", "Week 2", "400"); cols("8 hours \$120", "8 hours", "120")
+    cols("8 hours at \$15 = -\$120", "8 hours at \$15", "-120"); cols("\$15 tool = -\$20", "\$15 tool", "-20"); cols("-\$20", "", "-20"); cols("Minus lunch: \$20", "Minus lunch", "-20"); cols("Took off early Friday: \$100", "Took off early Friday", "100")
+    ok("minus comes off, plus goes on", Totals.of("Mon: \$125\nTue: \$100\nLunch: -\$20").cents == 20500L && Totals.of("\$10\n-\$25").let { Totals.money(it.cents) } == "-\$15")
     fun whole(line: String) = ok("stays whole: $line", Totals.split(line) == line to "")
     whole("8 hours at \$15"); whole("Started Dec 28"); whole("\$150 for Monday"); whole("Mon \$100, Tue \$110"); whole("minus \$20 for lunch"); whole("Aiden started Monday")
     ok("a paid line splits too", Totals.split("✓ Mon: \$125") == "Mon" to "125")

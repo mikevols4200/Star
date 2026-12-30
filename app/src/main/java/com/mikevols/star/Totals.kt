@@ -26,7 +26,10 @@ object Totals {
 
     private val hoursAtRate = rx("""$NUM\s*$HOURS\s*(?:at|@|x|times|\*|for)\s*\$?\s*$NUM\s*(?:dollars|bucks)?\s*(?:an|per|/|a)\s*(?:hour|hr|h)\b|$NUM\s*$HOURS\s*(?:at|@|x|times|\*)\s*\$?\s*$NUM""")
     private val rateTimesHours = rx("""\$?\s*$NUM\s*(?:dollars|bucks)?\s*(?:an|per|/|a|x|times|\*)\s*(?:(?:hour|hr|h)\b\s*(?:for|x|times|\*|,)?\s*)?$NUM\s*$HOURS""")
-    private val equals = rx("""=\s*\$?\s*$NUM""")
+    private val equals = rx("""=\s*-?\s*\$?\s*$NUM""")
+    // "Lunch: -$20", the way the sheet writes it: the sign in front of the money decides, not words like "took off early"
+    private val column = rx("""^([^$]*):\s*(-?)\s*\$\s*$NUM$""")
+    private val sayMinus = rx("""\b(?:minus|deduct(?:ed|ion)?|subtract(?:ed)?)\b""")
     private val dollars = rx("""\$\s*$NUM|$NUM\s*(?:dollars|bucks)\b""")
     private val minus = rx("""^\s*-\s*\$?\d|-\$|\bminus\b|\bdeduct(?:ed|ion)?\b|\bsubtract(?:ed)?\b|\btake (?:out|off)\b|\btook (?:out|off)\b""")
     // Numbers that aren't money: dates, times, "8 hours", "week 2", "28th"
@@ -45,6 +48,7 @@ object Totals {
     /** The money on one line, or null if there's none or it isn't clear. */
     fun amount(line: String): Long? {
         val s = line.trim()
+        column.find(s)?.let { m -> val c = cents(num(m.groupValues[3])); return if (m.groupValues[2] == "-" || sayMinus.containsMatchIn(m.groupValues[1])) -c else c }
         val sign = if (minus.containsMatchIn(s)) -1 else 1
         equals.findAll(s).lastOrNull()?.let { return sign * cents(it.nums()[0]) }
         (hoursAtRate.find(s) ?: rateTimesHours.find(s))?.nums()?.let { if (it.size == 2) return sign * cents(it[0].multiply(it[1])) }
@@ -61,7 +65,7 @@ object Totals {
     /** "Monday: $125" -> "Monday" and "125". A line that doesn't split cleanly stays whole, with nothing in the amount. */
     fun split(line: String): Pair<String, String> {
         val s = bare(line); val m = endsInMoney.find(s) ?: return s to ""
-        val item = m.groupValues[1].trim().trimEnd(':', '=', '–', ',').trim(); val amt = m.groupValues[2] + m.groupValues[3]
+        val item = m.groupValues[1].trim().trimEnd(':', '=', '–', ',').trim(); val amt = (if (m.groupValues[2] == "-" || (amount(s) ?: 0) < 0) "-" else "") + m.groupValues[3]
         // only if putting it back together comes to the same money
         return if (amount(s) != null && amount(join(item, amt)) == amount(s)) item to amt else s to ""
     }
